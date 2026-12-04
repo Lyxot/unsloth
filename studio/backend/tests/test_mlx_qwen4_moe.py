@@ -519,8 +519,13 @@ def _save_tiny_mlx_vlm(
     return quantization
 
 
-def _as_mlx_lm_layout(src: Path, dst: Path):
-    """What mlx-lm's qwen4_exp conversion writes for the mlx-vlm checkpoint `src`."""
+def _as_mlx_lm_layout(
+    src: Path,
+    dst: Path,
+    vision = False,
+):
+    """What mlx-lm's qwen4_exp conversion writes for the mlx-vlm checkpoint `src`; `vision` adds the vision tower
+    back under Hugging Face names, as a shard added beside mlx-lm's text-only weights."""
     folded = (
         "q_layernorm.weight",
         "k_layernorm.weight",
@@ -540,6 +545,8 @@ def _as_mlx_lm_layout(src: Path, dst: Path):
         ):
             k = k[len("language_model.") :]
             out[k] = (1.0 + v).astype(mx.bfloat16) if k.endswith(folded) else v
+        elif vision and k.startswith("vision_tower."):
+            out["model.visual." + k[len("vision_tower.") :]] = v
     quantization = {
         k[len("language_model.") :] if isinstance(v, dict) else k: v
         for k, v in config["quantization"].items()
@@ -560,7 +567,8 @@ def _as_mlx_lm_layout(src: Path, dst: Path):
                 out[f"{p}{h}.{part}"] = table[int(starts[h]) : int(starts[h + 1])]
         for h in range(len(starts) - 1):
             quantization[f"{p}{h}"] = config["quantization"][f"language_model.{p}shards.0"]
-    config.pop("vision_config")
+    if not vision:
+        config.pop("vision_config")
     dst.mkdir()
     mx.save_safetensors(str(dst / "model.safetensors"), out)
     (dst / "config.json").write_text(json.dumps(dict(config, quantization = quantization)))
@@ -639,3 +647,18 @@ def test_offload_pricing_takes_the_route_the_load_takes():
     with mm._on_route(False):
         assert mm._builds_on_mlx_vlm(_config()) is (not _has("mlx_lm.models.qwen4_exp"))
         assert not mm._builds_on_mlx_vlm({"model_type": "llama"})
+
+
+@needs_vlm
+def test_mlx_vlm_loads_a_vision_tower_added_to_the_mlx_lm_layout(tmp_path):
+    from mlx_vlm.utils import load_model
+
+    if _has("mlx_vlm.models.qwen4_moe"):
+        pytest.skip("installed mlx-vlm ships qwen4_moe, so no alias is installed")
+    _save_tiny_mlx_vlm(tmp_path / "vlm", ple_layer_ids = [])
+    _as_mlx_lm_layout(tmp_path / "vlm", tmp_path / "lm", vision = True)
+    want = dict(tree_flatten(load_model(tmp_path / "vlm").vision_tower.parameters()))
+    got = dict(tree_flatten(load_model(tmp_path / "lm").vision_tower.parameters()))
+    assert want and got.keys() == want.keys()
+    for k, v in want.items():
+        np.testing.assert_array_equal(np.array(got[k]), np.array(v), err_msg = k)

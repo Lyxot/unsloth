@@ -316,6 +316,10 @@ def _from_mlx_lm_layout(model, weights):
 
     out, derived = {}, []
     for k, v in weights.items():
+        # A vision tower added beside mlx-lm's text-only weights keeps its own names for mlx-vlm to map.
+        if k.startswith(("model.visual.", "vision_tower.")):
+            out[k] = v
+            continue
         if k.endswith(_LM_FOLDED_NORMS):
             v = v.astype(mx.float32) - 1
             derived.append(v)
