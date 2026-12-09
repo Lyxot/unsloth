@@ -480,6 +480,18 @@ assert grpo.max_completion_length == (512 if Version(trl.__version__) >= Version
 assert grpo.loss_type == "dapo"
 assert trl.RLOOConfig(output_dir="o").max_completion_length == (512 if Version(trl.__version__) >= Version("1.10.0") else 256)
 assert trl.OnlineDPOConfig(output_dir="o").learning_rate == 5e-7 and trl.RLOOConfig(output_dir="o").learning_rate == 1e-6
+import warnings
+if Version(trl.__version__) < Version("0.25.0"):  # TRL's RLOOConfig still maps the names it deprecated
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        old = trl.RLOOConfig(output_dir="o", rloo_k=4, kl_coef=0.1, total_episodes=10, gradient_accumulation_steps=2, token_level_kl=True, stop_token=None)
+    assert (old.num_generations, old.beta, old.max_steps) == (4, 0.1, 5)
+    from transformers import HfArgumentParser  # an older TRL's command line still parses them
+    parsed = HfArgumentParser(trl.RLOOConfig).parse_args_into_dataclasses(["--output_dir", "o", "--rloo_k", "4", "--cliprange", "0.3", "--max_grad_value", "1.0"])[0]
+    assert (parsed.epsilon, parsed.max_grad_norm) == (0.3, 0.0)  # still read as a parser's full copy
+    assert [str(w.message).split(";")[0][len("Unsloth MLX: "):] for w in caught if "Unsloth MLX" in str(w.message)] == ["rloo_k is deprecated in TRL", "kl_coef is deprecated in TRL", "total_episodes is deprecated in TRL", "token_level_kl was removed from TRL and has no effect."]
+else:
+    refused(lambda: trl.RLOOConfig(output_dir="o", rloo_k=4), "unsupported", "rloo_k")
 assert trl.KTOConfig(output_dir="o").loss_type == "kto"
 assert trl.CPOConfig(output_dir="o").loss_type == "sigmoid"
 assert trl.SFTConfig(output_dir="o").loss_type == "nll"
