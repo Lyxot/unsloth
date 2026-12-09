@@ -442,6 +442,12 @@ def test_mlx_training_arguments_accept_output_dir_positional():
     assert args.max_steps == 3
 
 
+def _zoo_optimizer(name):
+    """What the installed unsloth-zoo runs for a CUDA name; newer ones run the 8-bit AdamW names in 8-bit."""
+    from unsloth_zoo.mlx.trainer import _normalize_mlx_optimizer_name
+    return _normalize_mlx_optimizer_name(name)
+
+
 def test_mlx_training_arguments_normalize_optim_and_object_aliases():
     """Common notebook optimizer names and object aliases should normalize."""
     unsloth = _import_mlx_unsloth()
@@ -523,7 +529,7 @@ def test_mlx_training_arguments_accept_supported_notebook_kwargs():
     assert args.max_seq_length == 1024
     assert args.max_steps == 10
     assert args.num_train_epochs == 1
-    assert args.optim == "adamw"
+    assert args.optim == _zoo_optimizer("paged_adamw_8bit")
     assert args.output_dir == "outputs"
     assert args.per_device_train_batch_size == 1
     assert args.report_to == "none"
@@ -569,7 +575,7 @@ def test_mlx_trainer_accepts_common_sft_kwargs():
     assert trainer.args.dataset_num_proc == 8
     assert trainer.args.max_seq_length == 456
     assert trainer.args.max_grad_norm == 1.0
-    assert trainer.args.optim == "adamw"
+    assert trainer.args.optim == _zoo_optimizer("adamw_bnb_8bit")
     assert trainer.args.dataset_order == "torch_randperm"
     assert trainer._unsloth_mlx_ignored_trainer_kwargs == {}
     assert caught == []

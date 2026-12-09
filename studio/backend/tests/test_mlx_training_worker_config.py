@@ -154,7 +154,7 @@ def test_mlx_studio_runs_lion_natively_without_zoo_names(monkeypatch, name, nati
 def _optimizer_state_with(folder, *moments):
     header = json.dumps(
         {
-            f"layers.0.lora_a.{m}": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}
+            f"layers.0.v_proj.lora_a.{m}": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}
             for m in moments
         }
     ).encode()
@@ -170,6 +170,7 @@ def _optimizer_state_with(folder, *moments):
         ("lion_8bit", ("m",)),
         ("paged-ademamix-8bit", ("m1", "m2", "nu")),
         ("OptimizerNames.ADEMAMIX_8BIT", ("m1", "m2", "nu")),
+        ("muon_8bit", ("v",)),
     ],
 )
 def test_mlx_resumes_a_checkpoint_an_earlier_release_trained_with_adamw_as_adamw(
@@ -216,10 +217,34 @@ def test_mlx_legacy_adamw_resume_needs_no_zoo_that_knows_the_name(tmp_path):
 
 def test_mlx_studio_says_how_a_cuda_optimizer_name_trains():
     note = _worker._mlx_optimizer_note
-    assert "full-precision optimizer state" in note("lion_8bit", "lion")
+    assert "full-precision optimizer state" in note("lion_8bit", "lion") and "state" in note(
+        "muon_8bit", "muon"
+    )
     assert "muon_8bit trains as AdamW" in note("muon_8bit", "adamw")
-    assert note("adamw_8bit", "adamw_8bit") is None
+    assert "trains as adamw_8bit" in note("adamw_4bit_unsloth", "adamw_8bit")
+    assert note("adamw_8bit", "adamw_8bit") is None and note(None, "adamw_8bit") is None
     assert note("lion", "lion") is None
+
+
+def test_mlx_studio_hands_zoo_the_requested_optimizer(monkeypatch):
+    zoo = types.SimpleNamespace(_normalize_mlx_optimizer_name = lambda name: "lion")
+    monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx.trainer", zoo)
+    assert _worker._mlx_zoo_optimizer_name("lion_8bit", "lion") == "lion_8bit"
+    monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx.trainer", None)
+    assert _worker._mlx_zoo_optimizer_name("lion_8bit", "lion") == "lion"
+    assert "optim = optim_zoo_name," in inspect.getsource(_worker._run_mlx_training)
+
+
+def test_the_mlx_worker_imports_names_that_exist():
+    # Its imports run inside the training function, after the model load, so a removed helper fails every run there.
+    backend = Path(_worker.__file__).parents[2]
+    for node in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(_worker._run_mlx_training)))):
+        if isinstance(node, ast.ImportFrom) and not node.level:
+            module = backend.joinpath(*node.module.split(".")).with_suffix(".py")
+            if module.is_file():
+                source = module.read_text(encoding = "utf-8")
+                for name in node.names:
+                    assert name.name in source, f"{node.module}.{name.name}"
 
 
 @pytest.mark.parametrize("name", ("ademamix_8bit", "paged_ademamix_8bit"))
@@ -998,6 +1023,8 @@ def _exec_trainer_config(
                     "lr_value",
                     "lr_scheduler_type",
                     "optim_name",
+                    "optim_zoo_name",
+                    "use_lora",
                     "weight_decay",
                     "max_grad_norm",
                     "max_grad_value",

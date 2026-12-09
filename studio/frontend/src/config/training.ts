@@ -129,6 +129,7 @@ export const MLX_OPTIMIZER_OPTIONS: ReadonlyArray<{
   value: string;
   label: string;
 }> = [
+  { value: "adamw_8bit", label: "AdamW 8-bit" },
   { value: "adamw", label: "AdamW" },
   { value: "adam", label: "Adam" },
   { value: "lion", label: "Lion" },
@@ -138,12 +139,17 @@ export const MLX_OPTIMIZER_OPTIONS: ReadonlyArray<{
   { value: "adafactor", label: "Adafactor" },
 ];
 
-// What the MLX backend trains for a CUDA optimizer name (zoo's _normalize_mlx_optimizer_name); state is full precision.
+// What the MLX backend trains for a CUDA optimizer name (zoo's _normalize_mlx_optimizer_name).
 const MLX_NATIVE_OPTIMIZER: ReadonlyMap<string, string> = new Map([
+  ["paged_adamw_8bit", "adamw_8bit"],
+  ["adamw_bnb_8bit", "adamw_8bit"],
+  ["adamw_torch_8bit", "adamw_8bit"],
+  ["adamw_4bit_unsloth", "adamw_8bit"],
   ["lion_8bit", "lion"],
   ["paged_lion_8bit", "lion"],
   ["ademamix_8bit", "ademamix"],
   ["paged_ademamix_8bit", "ademamix"],
+  ["muon_8bit", "muon"],
 ]);
 
 export function mlxOptimizerFor(value: string): string {

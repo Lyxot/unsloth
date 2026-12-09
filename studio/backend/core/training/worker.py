@@ -2873,22 +2873,44 @@ def _normalize_mlx_studio_optimizer(value):
 
 
 def _mlx_optimizer_note(requested, resolved) -> Optional[str]:
-    requested = str(getattr(requested, "value", requested) or "").strip().lower()
-    if requested == "muon_8bit":
+    requested = (
+        str(getattr(requested, "value", requested) or "")
+        .strip()
+        .lower()
+        .rsplit(".", 1)[-1]
+        .replace("-", "_")
+    )
+    if requested == "muon_8bit" and resolved == "adamw":
         return (
-            "muon_8bit trains as AdamW on Apple Silicon (MLX): MLX Muon does not yet scale "
-            "LoRA updates the way the CUDA path does, so it would barely move at this learning rate."
+            "muon_8bit trains as AdamW on Apple Silicon (MLX) with this unsloth-zoo, whose Muon does not scale "
+            "LoRA updates the way the CUDA path does; update unsloth-zoo to train with Muon."
         )
-    if requested.endswith("_8bit") and resolved in ("lion", "ademamix"):
+    if requested.endswith("_8bit") and resolved in ("lion", "ademamix", "muon"):
         return (
             f"{requested} trains as {resolved} on Apple Silicon (MLX), "
             "with full-precision optimizer state: MLX has no 8-bit version of it."
         )
+    if requested and requested != resolved == "adamw_8bit":
+        return (
+            f"{requested} trains as adamw_8bit on Apple Silicon (MLX): 8-bit first moment, "
+            "full-precision second moment."
+        )
     return None
 
 
+def _mlx_zoo_optimizer_name(requested, resolved):
+    """The name unsloth-zoo gets: the requested one when it knows it, so its CUDA defaults (Lion's betas) follow the request."""
+    try:
+        from unsloth_zoo.mlx.trainer import _normalize_mlx_optimizer_name
+        _normalize_mlx_optimizer_name(requested)
+    except (ImportError, ValueError):
+        return resolved
+    return str(getattr(requested, "value", requested))
+
+
 def _mlx_checkpoint_holds_adamw_state(checkpoint, optim) -> bool:
-    """Earlier releases ran lion_8bit and ademamix_8bit as AdamW on MLX; their checkpoints hold AdamW's m and v."""
+    """Earlier releases ran lion_8bit, ademamix_8bit and muon_8bit as AdamW on MLX; every entry of their checkpoints
+    holds AdamW's m and v, where Muon keeps v alone on its matrices."""
     import json
 
     optim = (
@@ -2898,14 +2920,27 @@ def _mlx_checkpoint_holds_adamw_state(checkpoint, optim) -> bool:
         .rsplit(".", 1)[-1]
         .replace("-", "_")
     )
-    if optim not in ("lion_8bit", "paged_lion_8bit", "ademamix_8bit", "paged_ademamix_8bit"):
+    if optim not in (
+        "lion_8bit",
+        "paged_lion_8bit",
+        "ademamix_8bit",
+        "paged_ademamix_8bit",
+        "muon_8bit",
+    ):
         return False
     try:
         with open(Path(checkpoint) / "optimizer_state.safetensors", "rb") as f:
             header = json.loads(f.read(int.from_bytes(f.read(8), "little")))
     except (OSError, ValueError):
         return False
-    return "v" in {key.rsplit(".", 1)[-1] for key in header}
+    moments = {"m": set(), "v": set()}
+    for key in header:
+        # A packed 8-bit first moment is stored as <param>.m.0, .m.1, .m.2.
+        parts = key.split(".")
+        at = -2 if parts[-1].isdigit() and len(parts) > 1 else -1
+        if parts[at] in moments:
+            moments[parts[at]].add(".".join(parts[:at]))
+    return bool(moments["v"]) and moments["v"] == moments["m"]
 
 
 def _mlx_load_precision_kwargs(config: dict) -> dict:
@@ -3473,13 +3508,14 @@ def _run_mlx_training(
     if resume_from_checkpoint and _mlx_checkpoint_holds_adamw_state(
         resume_from_checkpoint, config.get("optim")
     ):
-        optim_name = "adamw"
+        optim_name = optim_zoo_name = "adamw"
         _send(
             "warning",
             message = f"{config.get('optim')} resumes as AdamW: an earlier Unsloth Studio trained this checkpoint with AdamW on Apple Silicon (MLX). Start a new run to train with {config.get('optim')}.",
         )
     else:
         optim_name = _normalize_mlx_studio_optimizer(config.get("optim", "adamw_8bit"))
+        optim_zoo_name = _mlx_zoo_optimizer_name(config.get("optim", "adamw_8bit"), optim_name)
         if note := _mlx_optimizer_note(config.get("optim"), optim_name):
             _send("warning", message = note)
     lr_scheduler_type = _normalize_mlx_studio_scheduler(config.get("lr_scheduler_type", "linear"))
@@ -4131,7 +4167,7 @@ def _run_mlx_training(
         learning_rate = lr_value,
         warmup_steps = warmup_steps,
         lr_scheduler_type = lr_scheduler_type,
-        optim = optim_name,
+        optim = optim_zoo_name,
         weight_decay = weight_decay,
         max_grad_norm = max_grad_norm,
         max_grad_value = max_grad_value,
