@@ -270,6 +270,7 @@ for stem in ("DPO", "ORPO", "KTO", "GRPO", "CPO"):
     assert cfg.gradient_accumulation_steps == 1 and cfg.warmup_steps == 0, stem
     assert cfg.weight_decay == 0.0 and cfg.num_train_epochs == 3, stem
     assert cfg.optim == "adamw" and cfg.save_steps == 500, stem
+    assert config(output_dir="o", optim="lion_8bit").optim == "lion_8bit", stem
     assert config(max_steps=1, save_strategy="no").save_steps == 0, stem
     assert config(learning_rate=0.5, max_steps=2).learning_rate == 0.5, stem
     assert type(pickle.loads(pickle.dumps(cfg))) is config, stem

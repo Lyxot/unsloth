@@ -4,6 +4,7 @@ import ast
 import importlib.util
 import inspect
 import itertools
+import json
 import os
 import sys
 import textwrap
@@ -91,6 +92,7 @@ def _load_worker_module():
         for name in (
             "package_installs_offline_env",
             "redact_url_credentials",
+            "xformers_requires_mslk",
             "xformers_wheel_url",
         ):
             setattr(wheel_utils, name, lambda *_args, **_kwargs: None)
@@ -137,21 +139,94 @@ def test_mlx_studio_optimizer_aliases_are_explicit(monkeypatch):
     assert _normalize_mlx_studio_optimizer("adafactor") == "adafactor"
 
 
-@pytest.mark.parametrize(
-    "name",
-    (
-        "adamw_torch_8bit",
-        "adamw_4bit_unsloth",
-        "lion_8bit",
-        "paged_lion_8bit",
-        "ademamix_8bit",
-        "paged_ademamix_8bit",
-        "muon_8bit",
-    ),
-)
+@pytest.mark.parametrize("name", ("adamw_torch_8bit", "adamw_4bit_unsloth", "muon_8bit"))
 def test_mlx_studio_runs_cuda_only_ui_optimizers_as_adamw(monkeypatch, name):
     monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx.trainer", None)
     assert _normalize_mlx_studio_optimizer(name) == "adamw"
+
+
+@pytest.mark.parametrize("name,native", (("lion_8bit", "lion"), ("paged_lion_8bit", "lion")))
+def test_mlx_studio_runs_lion_natively_without_zoo_names(monkeypatch, name, native):
+    monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx.trainer", None)
+    assert _normalize_mlx_studio_optimizer(name) == native
+
+
+def _optimizer_state_with(folder, *moments):
+    header = json.dumps(
+        {
+            f"layers.0.lora_a.{m}": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}
+            for m in moments
+        }
+    ).encode()
+    (folder / "optimizer_state.safetensors").write_bytes(
+        len(header).to_bytes(8, "little") + header + bytes(4)
+    )
+    return folder
+
+
+@pytest.mark.parametrize(
+    "optim, own",
+    [
+        ("lion_8bit", ("m",)),
+        ("paged-ademamix-8bit", ("m1", "m2", "nu")),
+        ("OptimizerNames.ADEMAMIX_8BIT", ("m1", "m2", "nu")),
+    ],
+)
+def test_mlx_resumes_a_checkpoint_an_earlier_release_trained_with_adamw_as_adamw(
+    tmp_path, optim, own
+):
+    holds_adamw = _worker._mlx_checkpoint_holds_adamw_state
+    assert holds_adamw(_optimizer_state_with(tmp_path, "m", "v"), optim)
+    assert not holds_adamw(tmp_path, "sgd") and not holds_adamw(tmp_path, "lion_4bit")
+    assert not holds_adamw(_optimizer_state_with(tmp_path, *own), optim)
+    assert not holds_adamw(tmp_path / "missing", optim)
+
+
+def test_mlx_legacy_adamw_resume_needs_no_zoo_that_knows_the_name(tmp_path):
+    tree = ast.parse(textwrap.dedent(inspect.getsource(_worker._run_mlx_training)))
+    (branch,) = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.If) and "_mlx_checkpoint_holds_adamw_state" in ast.unparse(n.test)
+    ]
+    events = []
+
+    def older_zoo(name):
+        raise ValueError(f"{name!r} needs a newer unsloth-zoo")
+
+    namespace = {
+        **vars(_worker),
+        "config": {"optim": "ademamix_8bit"},
+        "resume_from_checkpoint": _optimizer_state_with(tmp_path, "m", "v"),
+        "_normalize_mlx_studio_optimizer": older_zoo,
+        "_send": lambda kind, **kw: events.append((kind, kw["message"])),
+    }
+    # The name is resolved only when the checkpoint is not a legacy AdamW one.
+    resolving = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and ast.unparse(n.func) == "_normalize_mlx_studio_optimizer"
+    ]
+    in_else = [n for stmt in branch.orelse for n in ast.walk(stmt) if n in resolving]
+    assert resolving and in_else == resolving
+    exec(compile(ast.Module(body = [branch], type_ignores = []), "<resume>", "exec"), namespace)
+    assert namespace["optim_name"] == "adamw"
+    assert [kind for kind, _ in events] == ["warning"] and "resumes as AdamW" in events[0][1]
+
+
+def test_mlx_studio_says_how_a_cuda_optimizer_name_trains():
+    note = _worker._mlx_optimizer_note
+    assert "full-precision optimizer state" in note("lion_8bit", "lion")
+    assert "muon_8bit trains as AdamW" in note("muon_8bit", "adamw")
+    assert note("adamw_8bit", "adamw_8bit") is None
+    assert note("lion", "lion") is None
+
+
+@pytest.mark.parametrize("name", ("ademamix_8bit", "paged_ademamix_8bit"))
+def test_mlx_studio_refuses_ademamix_on_a_zoo_without_it(monkeypatch, name):
+    monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx.trainer", None)
+    with pytest.raises(ValueError, match = "newer unsloth-zoo"):
+        _normalize_mlx_studio_optimizer(name)
 
 
 def test_mlx_studio_rejects_unknown_optimizer():

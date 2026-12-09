@@ -861,7 +861,13 @@ if _IS_MLX:
         if key != "optim":
             return value
         try:
-            return _normalize_mlx_optimizer_name(value)
+            resolved = _normalize_mlx_optimizer_name(value)
+            # unsloth-zoo gives these CUDA names their own defaults (Lion's betas, float32 state).
+            return (
+                str(getattr(value, "value", value))
+                if resolved in ("lion", "ademamix", "muon")
+                else resolved
+            )
         except ValueError:
             # Older unsloth-zoo lacks the CUDA/TRL optimizer aliases, so map the common adamw_* names.
             opt = str(getattr(value, "value", value) or "adamw").strip().lower()

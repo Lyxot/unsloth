@@ -133,9 +133,28 @@ export const MLX_OPTIMIZER_OPTIONS: ReadonlyArray<{
   { value: "adam", label: "Adam" },
   { value: "lion", label: "Lion" },
   { value: "muon", label: "Muon" },
+  { value: "ademamix", label: "AdEMAMix" },
   { value: "sgd", label: "SGD" },
   { value: "adafactor", label: "Adafactor" },
 ];
+
+// What the MLX backend trains for a CUDA optimizer name (zoo's _normalize_mlx_optimizer_name); state is full precision.
+const MLX_NATIVE_OPTIMIZER: ReadonlyMap<string, string> = new Map([
+  ["lion_8bit", "lion"],
+  ["paged_lion_8bit", "lion"],
+  ["ademamix_8bit", "ademamix"],
+  ["paged_ademamix_8bit", "ademamix"],
+]);
+
+export function mlxOptimizerFor(value: string): string {
+  if (MLX_OPTIMIZER_OPTIONS.some((option) => option.value === value)) {
+    return value;
+  }
+  if (!OPTIMIZER_OPTIONS.some((option) => option.value === value)) {
+    return value;
+  }
+  return MLX_NATIVE_OPTIMIZER.get(value) ?? "adamw";
+}
 
 export const LR_SCHEDULER_OPTIONS: ReadonlyArray<{
   value: string;

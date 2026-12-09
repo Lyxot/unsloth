@@ -2837,14 +2837,14 @@ _MLX_STUDIO_ADAMW_ALIASES = frozenset(
         "adamw_4bit_unsloth",
         "adamw_torch_8bit",
         "adamw_torch_4bit",
-        # The UI shows every CUDA-only optimizer as AdamW on Mac, so these follow it.
-        "lion_8bit",
-        "paged_lion_8bit",
-        "ademamix_8bit",
-        "paged_ademamix_8bit",
         "muon_8bit",
     )
 )
+# MLX runs these natively, with full-precision optimizer state.
+_MLX_STUDIO_NATIVE_ALIASES = {
+    "lion_8bit": "lion",
+    "paged_lion_8bit": "lion",
+}
 _MLX_STUDIO_NATIVE_OPTIMIZERS = ("adafactor", "adamw", "adam", "sgd", "muon", "lion")
 
 
@@ -2858,6 +2858,11 @@ def _normalize_mlx_studio_optimizer(value):
         opt = opt.rsplit(".", 1)[-1].replace("-", "_")
         if opt in _MLX_STUDIO_ADAMW_ALIASES:
             opt = "adamw"
+        opt = _MLX_STUDIO_NATIVE_ALIASES.get(opt, opt)
+        if "ademamix" in opt:
+            raise ValueError(
+                f"{value!r} needs a newer unsloth-zoo on Apple Silicon (MLX); update unsloth-zoo or pick another optimizer."
+            )
         if opt not in _MLX_STUDIO_NATIVE_OPTIMIZERS:
             supported = ", ".join(_MLX_STUDIO_NATIVE_OPTIMIZERS)
             raise ValueError(
@@ -2865,6 +2870,42 @@ def _normalize_mlx_studio_optimizer(value):
                 f"Supported optimizers: {supported}."
             )
         return opt
+
+
+def _mlx_optimizer_note(requested, resolved) -> Optional[str]:
+    requested = str(getattr(requested, "value", requested) or "").strip().lower()
+    if requested == "muon_8bit":
+        return (
+            "muon_8bit trains as AdamW on Apple Silicon (MLX): MLX Muon does not yet scale "
+            "LoRA updates the way the CUDA path does, so it would barely move at this learning rate."
+        )
+    if requested.endswith("_8bit") and resolved in ("lion", "ademamix"):
+        return (
+            f"{requested} trains as {resolved} on Apple Silicon (MLX), "
+            "with full-precision optimizer state: MLX has no 8-bit version of it."
+        )
+    return None
+
+
+def _mlx_checkpoint_holds_adamw_state(checkpoint, optim) -> bool:
+    """Earlier releases ran lion_8bit and ademamix_8bit as AdamW on MLX; their checkpoints hold AdamW's m and v."""
+    import json
+
+    optim = (
+        str(getattr(optim, "value", optim) or "")
+        .strip()
+        .lower()
+        .rsplit(".", 1)[-1]
+        .replace("-", "_")
+    )
+    if optim not in ("lion_8bit", "paged_lion_8bit", "ademamix_8bit", "paged_ademamix_8bit"):
+        return False
+    try:
+        with open(Path(checkpoint) / "optimizer_state.safetensors", "rb") as f:
+            header = json.loads(f.read(int.from_bytes(f.read(8), "little")))
+    except (OSError, ValueError):
+        return False
+    return "v" in {key.rsplit(".", 1)[-1] for key in header}
 
 
 def _mlx_drop_vision_kwargs(use_lora: bool, text_dataset: bool) -> dict:
@@ -3415,12 +3456,24 @@ def _run_mlx_training(
         _send("error", error = str(exc))
         raise
 
-    optim_name = _normalize_mlx_studio_optimizer(config.get("optim", "adamw_8bit"))
+    # Forward resume_from_checkpoint to MLXTrainer.train(); else Resume silently restarts from step 0.
+    resume_from_checkpoint = config.get("resume_from_checkpoint") or None
+    # Checked before the name is resolved: an older unsloth-zoo refuses AdEMAMix, which this checkpoint never used.
+    if resume_from_checkpoint and _mlx_checkpoint_holds_adamw_state(
+        resume_from_checkpoint, config.get("optim")
+    ):
+        optim_name = "adamw"
+        _send(
+            "warning",
+            message = f"{config.get('optim')} resumes as AdamW: an earlier Unsloth Studio trained this checkpoint with AdamW on Apple Silicon (MLX). Start a new run to train with {config.get('optim')}.",
+        )
+    else:
+        optim_name = _normalize_mlx_studio_optimizer(config.get("optim", "adamw_8bit"))
+        if note := _mlx_optimizer_note(config.get("optim"), optim_name):
+            _send("warning", message = note)
     lr_scheduler_type = _normalize_mlx_studio_scheduler(config.get("lr_scheduler_type", "linear"))
 
     # Force text-only for non-image datasets even on vision-capable models (e.g. Qwen3.5-VL on alpaca).
-    # Forward resume_from_checkpoint to MLXTrainer.train(); else Resume silently restarts from step 0.
-    resume_from_checkpoint = config.get("resume_from_checkpoint") or None
     training_type = config.get("training_type", "LoRA/QLoRA")
     is_cpt = training_type == "Continued Pretraining"
     # As on CUDA, CPT trains on raw text, so an image dataset loads and formats as text.
