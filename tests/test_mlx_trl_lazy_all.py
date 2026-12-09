@@ -230,7 +230,7 @@ def test_real_mlx_import_leaves_trl_all_unbuilt():
 
 
 _SHIM_PROBE_PREAMBLE = """
-import pickle, unsloth, trl
+import dataclasses, pickle, unsloth, trl
 import mlx.nn as nn
 from unsloth_zoo.mlx import trainer as zoo
 assert unsloth.DEVICE_TYPE == "mlx"
@@ -488,6 +488,23 @@ assert trl.GKDTrainer(model, "base", gkd, None, [], None, tok)._gkd_teacher == "
 import types
 refused(lambda: trl.DistillationTrainer(model, None, trl.DistillationConfig(output_dir="o"), [], None, types.SimpleNamespace(eos_token_id=0)),
         "DistillationTrainer needs a teacher_model", kind=ValueError)
+from trl.experimental.server_distillation import ServerDistillationConfig, ServerDistillationTrainer
+from trl.experimental.async_distillation import AsyncDistillationConfig, AsyncDistillationTrainer
+from trl.experimental.async_distillation.async_distillation_trainer import AsyncDistillationTrainer as AsyncModule
+assert AsyncModule is AsyncDistillationTrainer
+stub = types.SimpleNamespace(eos_token_id=0)
+refused(lambda: ServerDistillationTrainer(model, ServerDistillationConfig(output_dir="o"), [], None, stub),
+        "teacher_model_server_url", kind=ValueError)
+@dataclasses.dataclass
+class Built:  # TRL's own config, made before Unsloth was imported
+    output_dir: str
+    teacher_model_server_url: str = None
+    def __post_init__(self):
+        assert self.teacher_model_server_url
+assert ServerDistillationTrainer(model, Built("o", "http://t"), [], None, stub)._gkd_teacher == "http://t"
+assert (AsyncDistillationConfig(output_dir="o").logging_steps, AsyncDistillationConfig(output_dir="o").learning_rate) == (1, 1e-6)
+assert AsyncDistillationTrainer(model, AsyncDistillationConfig(output_dir="o"), [], stub)._gkd_teacher == {"default": "http://localhost:8001"}
+assert not AsyncDistillationTrainer(model, AsyncDistillationConfig(output_dir="o"), [], stub, unsloth_ga_token_mean=False)._unsloth_ga_token_mean
 
 over = trl.DPOTrainer(model=model, args=trl.DPOConfig(output_dir="o"), train_dataset=[], max_grad_norm=0, dataset_order="default").args
 assert (over.max_grad_norm, over.dataset_order) == (0, "default")
@@ -526,6 +543,29 @@ for tools, patched in ((None, False), ([print], True)):
         trl.DistillationTrainer(model=model, teacher_model="base", train_dataset=[], processing_class=tok, tools=tools)
     assert hasattr(known.add_response_schema, "_unsloth_tool_template_patched") is patched
 """)
+
+
+@_needs_real_mlx
+def test_trls_other_distillation_helpers_stay_importable(tmp_path):
+    package = tmp_path / "experimental" / "server_distillation"
+    package.mkdir(parents = True)
+    for folder in (package.parent, package):
+        (folder / "__init__.py").touch()
+    (package / "client.py").write_text("NAME = 1\n")
+    (package / "server_distillation_trainer.py").write_text(
+        "from .server_distillation_config import ServerDistillationConfig as Config\n"
+        "def build_teacher_request_inputs():\n    return Config\n"
+    )
+    _run_shim_probe(
+        """
+from trl.experimental.server_distillation import ServerDistillationConfig, build_teacher_request_inputs
+from trl.experimental.server_distillation.client import NAME
+import trl.experimental.server_distillation as package
+assert package.build_teacher_request_inputs is build_teacher_request_inputs and pickle.dumps(build_teacher_request_inputs)
+assert build_teacher_request_inputs() is ServerDistillationConfig is trl.ServerDistillationConfig and NAME == 1
+""",
+        f"import trl\ntrl.__path__.insert(0, {str(tmp_path)!r})\n",
+    )
 
 
 @_needs_real_mlx
