@@ -1973,7 +1973,11 @@ if _IS_MLX:
         "RLOO": ("1.10.0", {"max_completion_length": 512}),
     }
     # Defaults a TRL config sets apart from the others.
-    _MLX_TRL_STEM_DEFAULTS = {"OnlineDPO": {"learning_rate": 5e-7}}
+    _MLX_TRL_STEM_DEFAULTS = {
+        # Not TRL's max_completion_length=2048, which a vLLM server's context bounds.
+        "AsyncGRPO": {"logging_steps": 1},
+        "OnlineDPO": {"learning_rate": 5e-7},
+    }
     # What HfArgumentParser needs where zoo's own annotation is missing, too narrow or refused.
     _MLX_TRL_CONFIG_TYPES = {
         "dataset_order": _Optional[str],
@@ -2236,6 +2240,35 @@ if _IS_MLX:
                 "peft_config",
             ),
             ("reward_funcs", "reward_processing_classes"),
+            True,
+        ),
+        (
+            "AsyncGRPO",
+            "MLXAsyncGRPOTrainer",
+            "MLXAsyncGRPOConfig",
+            (
+                "model",
+                "reward_funcs",
+                "args",
+                "train_dataset",
+                "processing_class",
+                "callbacks",
+                "optimizers",
+                "peft_config",
+                "tools",
+                "environment_factory",
+            ),
+            # CUDA Unsloth's loss options reach the MLX trainer, which honours or refuses each.
+            (
+                "reward_funcs",
+                "tools",
+                "environment_factory",
+                "unsloth_ga_token_mean",
+                "importance_sampling_mask",
+                "unsloth_sampler_kl_coef",
+                "unsloth_sampler_kl_estimator",
+                "unsloth_topr",
+            ),
             True,
         ),
         (
