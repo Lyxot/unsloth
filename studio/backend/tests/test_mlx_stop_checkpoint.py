@@ -59,6 +59,23 @@ def test_worker_stop_poller_keeps_listening_until_cancel():
     assert stop_queue.empty()
 
 
+def test_a_stop_tells_the_mlx_trainer_whether_to_save():
+    stop_queue, seen = queue.Queue(), []
+
+    class Trainer:
+        def __setattr__(self, name, value):
+            seen.append((name, value))
+
+    _, _, trainer_ref, _, stop_thread = worker._start_mlx_stop_poller(stop_queue)
+    trainer_ref[0] = Trainer()
+    stop_queue.put({"type": "stop", "save": True})
+    stop_queue.put({"type": "stop", "save": False})
+    stop_thread.join(timeout = 2)
+    # Before stop_requested: the training loop may end as soon as it sees that one.
+    stop = ("stop_requested", True)
+    assert seen == [("save_on_stop", True), stop, ("save_on_stop", False), stop]
+
+
 def test_later_cancel_overrides_inflight_mlx_save_stop():
     stop_queue = queue.Queue()
     stop_queue.put({"type": "stop", "save": True})

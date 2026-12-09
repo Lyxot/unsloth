@@ -70,8 +70,8 @@ test("a LoRA on a GGUF file does not send background saves", () => {
   );
 });
 
-test("MLX and CPU hosts send neither; a unified-memory APU keeps only background saves", () => {
-  assert.deepEqual(sent({}, system("mlx")), { offload: false, async: false });
+test("MLX sends background saves but no offload; CPU hosts send neither; a unified-memory APU keeps only background saves", () => {
+  assert.deepEqual(sent({}, system("mlx")), { offload: false, async: true });
   assert.deepEqual(sent({}, system("cpu")), { offload: false, async: false });
   assert.deepEqual(sent({}, system("cuda"), true), { offload: true, async: false });
   assert.deepEqual(sent({}, system("cuda", true)), { offload: false, async: true });

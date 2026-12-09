@@ -297,13 +297,13 @@ export function trainsOnGguf(
   return config.trainingGguf != null && config.trainingGguf.model === config.selectedModel;
 }
 
-export function trainerHooksSupported(
+export function asyncCheckpointSupported(
   system: Pick<SystemInfoResponse, "status" | "device_backend"> | null | undefined,
   cpuTrainingHost = false,
 ): boolean {
   if (cpuTrainingHost) return false;
   if (!system || system.status !== "ready") return true;
-  return system.device_backend !== "mlx" && system.device_backend !== "cpu";
+  return system.device_backend !== "cpu";
 }
 
 export function offloadPayload(
@@ -536,7 +536,7 @@ export function buildTrainingStartPayload(
       config.asyncCheckpoint &&
       config.saveSteps > 0 &&
       !trainsOnGguf(config) &&
-      trainerHooksSupported(system, cpuTrainingHost),
+      asyncCheckpointSupported(system, cpuTrainingHost),
     ...offloadPayload(config, trainingGpuIndices(system?.gpu), system),
     use_rslora: loraVariants && config.loraVariant === "rslora",
     use_loftq: loraVariants && config.loraVariant === "loftq",

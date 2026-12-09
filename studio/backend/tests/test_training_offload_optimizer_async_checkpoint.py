@@ -18,6 +18,12 @@ FIELDS = {
 }
 
 
+@pytest.fixture(autouse = True)
+def _no_toggle_from_an_earlier_run(monkeypatch):
+    from core.training import worker
+    monkeypatch.setattr(worker, "_ENV_SET_BY_TOGGLE", set())
+
+
 def _request(**kwargs) -> TrainingStartRequest:
     return TrainingStartRequest(
         model_name = "unsloth/Qwen3-0.6B",
@@ -64,6 +70,19 @@ def test_off_keeps_the_users_environment(monkeypatch, env, config):
     monkeypatch.setenv(env, "1")
     _apply_training_env_toggles(config)
     assert os.environ[env] == "1"
+
+
+@pytest.mark.parametrize("env", FIELDS.values())
+def test_a_later_run_turns_off_what_an_earlier_run_turned_on(monkeypatch, env):
+    # The MLX worker can run in-process, so the environment outlives the run that set it.
+    monkeypatch.delenv(env, raising = False)
+    _apply_training_env_toggles(dict.fromkeys(FIELDS, True))
+    _apply_training_env_toggles({})
+    assert env not in os.environ
+    monkeypatch.setenv(env, "yes")
+    _apply_training_env_toggles(dict.fromkeys(FIELDS, True))
+    _apply_training_env_toggles({})
+    assert os.environ[env] == "yes"
 
 
 def test_worker_sets_them_before_imports_and_rank_launch():
@@ -121,7 +140,12 @@ def test_sharded_layouts_save_synchronously(plan, sync):
 
 @pytest.mark.parametrize(
     "mlx, device, refused",
-    [(False, "cuda", False), (True, "mlx", True), (False, "cpu", True), (False, "xpu", False)],
+    [
+        (False, "cuda", ()),
+        (True, "mlx", ("offload_optimizer_state",)),
+        (False, "cpu", FIELDS),
+        (False, "xpu", ()),
+    ],
 )
 @pytest.mark.parametrize("field", FIELDS)
 def test_refused_where_the_trainer_hooks_never_run(monkeypatch, mlx, device, refused, field):
@@ -129,15 +153,40 @@ def test_refused_where_the_trainer_hooks_never_run(monkeypatch, mlx, device, ref
     from routes.training import _refuse_unsupported_training_env_toggles
     from utils.hardware import hardware
 
+    import importlib.util
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a: object() if name == "unsloth_zoo.mlx.async_checkpoint" else real(name, *a),
+    )
     monkeypatch.setattr(core_training, "should_use_mlx_training_backend", lambda: mlx)
     monkeypatch.setattr(hardware, "DEVICE", hardware.DeviceType(device))
     _refuse_unsupported_training_env_toggles(_request())
-    if refused:
+    if field in refused:
         with pytest.raises(HTTPException) as exc:
             _refuse_unsupported_training_env_toggles(_request(**{field: True}))
         assert exc.value.status_code == 400 and field in exc.value.detail
     else:
         _refuse_unsupported_training_env_toggles(_request(**{field: True}))
+
+
+def test_mlx_refuses_background_saves_on_a_zoo_without_the_writer(monkeypatch):
+    import importlib.util
+
+    from core.training import training as core_training
+    from routes.training import _refuse_unsupported_training_env_toggles
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a: None if name == "unsloth_zoo.mlx.async_checkpoint" else real(name, *a),
+    )
+    monkeypatch.setattr(core_training, "should_use_mlx_training_backend", lambda: True)
+    with pytest.raises(HTTPException, match = "async_checkpoint"):
+        _refuse_unsupported_training_env_toggles(_request(async_checkpoint = True))
 
 
 @pytest.mark.parametrize("field", FIELDS)
