@@ -17,6 +17,7 @@ const {
   lowPrecisionPayload,
   loraPrecisionRefusal,
   lowPrecisionSupported,
+  mlxQatSupported,
   qatDistillAllowed,
 } = await import("../src/features/training/api/mappers.ts");
 const { initialTrainingConfigState } = await import(
@@ -206,6 +207,33 @@ test("hidden wherever the backend refuses them, and sent as off there", () => {
     trainingGguf: { model: "unsloth/other", file: "q.gguf", quant: null },
   } as TrainingConfigState;
   assert.equal(lowPrecisionSupported(other, CUDA), true);
+});
+
+test("Apple Silicon sends LoRA QAT at zoo's widths and loads the base itself", () => {
+  const mac = system("mlx");
+  for (const [method, scheme, sent] of [
+    ["qlora", "int4", "int4"],
+    ["lora", "int8", "int8"],
+    ["cpt", "int4", "int4"],
+    ["qlora", "fp8-int4", null],
+    ["full", "int4", null],
+  ] as const) {
+    const config = { ...CONFIG, trainingMethod: method, qatScheme: scheme } as TrainingConfigState;
+    const payload = buildTrainingStartPayload(config, null, mac);
+    assert.equal(payload.qat_scheme, sent, `${method} ${scheme}`);
+    assert.equal(payload.lora_base_precision, "default");
+    if (sent) {
+      assert.equal(payload.load_in_4bit, false);
+    }
+  }
+  const vision = { ...CONFIG, isVisionModel: true, qatScheme: "int4" } as TrainingConfigState;
+  assert.equal(mlxQatSupported(vision, mac), false);
+  for (const trainingMethod of ["grpo", "preference"] as const) {
+    assert.equal(mlxQatSupported({ ...CONFIG, trainingMethod }, mac), false);
+  }
+  assert.equal(buildTrainingStartPayload(vision, null, mac).qat_scheme, null);
+  assert.equal(mlxQatSupported(CONFIG, CUDA), false);
+  assert.equal(mlxQatSupported(CONFIG, mac, true), false);
 });
 
 const INT8_HOST = {

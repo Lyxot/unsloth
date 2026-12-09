@@ -172,7 +172,10 @@ def test_platform_refusals(platform, field, value):
     from utils.hardware import hardware as hw
 
     request = _request(**{field: value})
-    for device in (hw.DeviceType.MLX, hw.DeviceType.CPU):
+    devices = (
+        (hw.DeviceType.MLX, hw.DeviceType.CPU) if field != "qat_scheme" else (hw.DeviceType.CPU,)
+    )
+    for device in devices:
         platform(device)
         with pytest.raises(HTTPException) as err:
             _validate_low_precision_platform(request, {})
@@ -184,6 +187,68 @@ def test_platform_refusals(platform, field, value):
         _validate_low_precision_platform(request, {"gguf_file": "model-Q4_K_M.gguf"})
     with pytest.raises(HTTPException, match = "one process"):
         _validate_low_precision_platform(request, {"parallel": {"launcher": "multi_process"}})
+
+
+@pytest.mark.parametrize("scheme", ["int4", "int8"])
+def test_mlx_runs_lora_qat_at_zoo_widths(platform, scheme):
+    from routes.training import _validate_low_precision_platform
+    from utils.hardware import hardware as hw
+
+    platform(hw.DeviceType.MLX)
+    _validate_low_precision_platform(_request(qat_scheme = scheme), {})
+    _validate_low_precision_platform(
+        _request(qat_scheme = scheme, training_type = "Continued Pretraining"), {}
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides, match",
+    [
+        ({"qat_scheme": "fp8-int4"}, "int4 or int8"),
+        ({"qat_scheme": "nvfp4"}, "NVIDIA"),
+        ({"qat_scheme": "int4", "training_type": "Full Finetuning"}, "LoRA/QLoRA"),
+        ({"qat_scheme": "int4", "use_dora": True}, "DoRA"),
+        ({"qat_scheme": "int4", "lora_dropout": 0.05}, "dropout 0"),
+    ],
+)
+def test_mlx_refuses_qat_zoo_cannot_train(platform, overrides, match):
+    from routes.training import _validate_low_precision_platform
+    from utils.hardware import hardware as hw
+
+    platform(hw.DeviceType.MLX)
+    with pytest.raises(HTTPException, match = match) as err:
+        _validate_low_precision_platform(_request(**overrides), {})
+    assert err.value.status_code == 400
+
+
+def test_mlx_qat_needs_a_zoo_with_it(platform, monkeypatch):
+    import importlib.util
+
+    from routes.training import _validate_low_precision_platform
+    from utils.hardware import hardware as hw
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a: None if name == "unsloth_zoo.mlx.qat" else real(name, *a),
+    )
+    platform(hw.DeviceType.MLX)
+    with pytest.raises(HTTPException, match = "newer unsloth-zoo"):
+        _validate_low_precision_platform(_request(qat_scheme = "int4"), {})
+
+
+def test_mlx_worker_loads_the_base_at_the_qat_width():
+    from core.training.worker import _mlx_load_precision_kwargs
+
+    assert _mlx_load_precision_kwargs({"qat_scheme": "int4", "load_in_4bit": False}) == {
+        "load_in_4bit": True
+    }
+    assert _mlx_load_precision_kwargs({"qat_scheme": "int8"}) == {
+        "load_in_4bit": False,
+        "load_in_8bit": True,
+    }
+    assert _mlx_load_precision_kwargs({"load_in_4bit": False}) == {"load_in_4bit": False}
 
 
 def test_platform_check_skips_default_requests(platform):

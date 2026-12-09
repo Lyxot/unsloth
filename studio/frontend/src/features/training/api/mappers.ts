@@ -7,6 +7,7 @@ import {
   trainingTakesContextLength,
 } from "../lib/training-methods";
 import type { SystemInfoResponse } from "@/hooks/use-system";
+import { MLX_QAT_SCHEMES } from "@/types/training";
 import { drafterEligible, drafterRequestFrom } from "../lib/drafter-config";
 import { grpoRequestFrom } from "../lib/grpo-config";
 import {
@@ -132,15 +133,18 @@ export function autoOffloads(
   );
 }
 
+
+type LowPrecisionModel = Pick<
+  TrainingConfigState,
+  | "isEmbeddingModel"
+  | "isAudioModel"
+  | "modelType"
+  | "trainingGguf"
+  | "selectedModel"
+>;
+
 export function lowPrecisionSupported(
-  config: Pick<
-    TrainingConfigState,
-    | "isEmbeddingModel"
-    | "isAudioModel"
-    | "modelType"
-    | "trainingGguf"
-    | "selectedModel"
-  >,
+  config: LowPrecisionModel,
   system: Pick<SystemInfoResponse, "status" | "device_backend"> | null | undefined,
   cpuTrainingHost = false,
 ): boolean {
@@ -153,6 +157,28 @@ export function lowPrecisionSupported(
   ) {
     return false;
   }
+  return lowPrecisionModelSupported(config);
+}
+
+/** LoRA QAT on Apple Silicon (unsloth-zoo's MLX QAT): text models only, never Full Finetuning. */
+export function mlxQatSupported(
+  config: LowPrecisionModel & Pick<TrainingConfigState, "trainingMethod" | "isVisionModel">,
+  system: Pick<SystemInfoResponse, "status" | "device_backend"> | null | undefined,
+  cpuTrainingHost = false,
+): boolean {
+  return (
+    !cpuTrainingHost &&
+    system?.status === "ready" &&
+    system.device_backend === "mlx" &&
+    config.trainingMethod !== "full" &&
+    config.trainingMethod !== "grpo" &&
+    config.trainingMethod !== "preference" &&
+    !config.isVisionModel &&
+    lowPrecisionModelSupported(config)
+  );
+}
+
+function lowPrecisionModelSupported(config: LowPrecisionModel): boolean {
   return !(
     config.isEmbeddingModel ||
     config.isAudioModel ||
@@ -220,6 +246,7 @@ export function lowPrecisionPayload(
     | "modelType"
     | "trainingGguf"
     | "selectedModel"
+    | "isVisionModel"
   >,
   system: Parameters<typeof int8FullFinetuningSupported>[1] = null,
   cpuTrainingHost = false,
@@ -235,9 +262,15 @@ export function lowPrecisionPayload(
     config.trainingMethod === "preference" ||
     !lowPrecisionSupported(config, system, cpuTrainingHost)
   ) {
+    const scheme = config.qatScheme;
     return {
       lora_base_precision: "default",
-      qat_scheme: null,
+      qat_scheme:
+        scheme !== "none" &&
+        MLX_QAT_SCHEMES.includes(scheme) &&
+        mlxQatSupported(config, system, cpuTrainingHost)
+          ? scheme
+          : null,
       qat_distill: null,
       full_finetuning_precision: "default",
     };

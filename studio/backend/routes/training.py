@@ -1503,7 +1503,13 @@ def _validate_low_precision_platform(request: TrainingStartRequest, training_kwa
         else f"full_finetuning_precision '{full_precision}'"
     )
     reason = None
-    if hardware.DEVICE in (hardware.DeviceType.MLX, hardware.DeviceType.CPU):
+    if (
+        hardware.DEVICE == hardware.DeviceType.MLX
+        and precision == "default"
+        and full_precision == "default"
+    ):
+        reason = _mlx_qat_refusal(request)
+    elif hardware.DEVICE in (hardware.DeviceType.MLX, hardware.DeviceType.CPU):
         reason = "needs an NVIDIA (or Intel XPU) GPU; MLX and CPU training have no such option"
     elif full_precision != "default" and (
         hardware.DEVICE != hardware.DeviceType.CUDA or hardware.IS_ROCM
@@ -1520,6 +1526,30 @@ def _validate_low_precision_platform(request: TrainingStartRequest, training_kwa
         )
     if reason:
         raise HTTPException(status_code = 400, detail = f"{chosen} {reason}.")
+
+
+# unsloth_zoo/mlx/qat.py: weight-only affine LoRA QAT, at the width the base loads in.
+_MLX_QAT_SCHEMES = ("int4", "int8")
+
+
+def _mlx_qat_refusal(request: TrainingStartRequest) -> Optional[str]:
+    if request.qat_scheme not in _MLX_QAT_SCHEMES:
+        return "needs an NVIDIA (or Intel XPU) GPU; Apple Silicon (MLX) QAT is int4 or int8"
+    import importlib.util
+
+    if importlib.util.find_spec("unsloth_zoo.mlx.qat") is None:
+        return "needs a newer unsloth-zoo on Apple Silicon (MLX)"
+    if request.qat_distill:
+        return "cannot use qat_distill on Apple Silicon (MLX), whose LoRA base is already quantized, so there is no 16-bit teacher"
+    if request.training_type == "Full Finetuning":
+        return (
+            "trains LoRA adapters on Apple Silicon (MLX); pick LoRA/QLoRA or Continued Pretraining"
+        )
+    if request.use_dora:
+        return "cannot train DoRA adapters on Apple Silicon (MLX)"
+    if (request.lora_dropout or 0) > 0:
+        return "folds the adapter into the quantized weight on Apple Silicon (MLX), so it needs LoRA dropout 0"
+    return None
 
 
 def _core_lora_precision_refusal(choice: str) -> Optional[str]:

@@ -25,6 +25,7 @@ import { useT } from "@/i18n";
 import {
   FULL_FINETUNING_PRECISIONS,
   LORA_BASE_PRECISIONS,
+  MLX_QAT_SCHEMES,
   QAT_SCHEMES,
   type FullFinetuningPrecision,
   type GgufInt8Base,
@@ -41,6 +42,7 @@ import { OffloadLayersParams } from "./training-offload-params";
 import {
   int8FullFinetuningSupported,
   lowPrecisionSupported,
+  mlxQatSupported,
   loraPrecisionRefusal,
   offloadHardwareSupported,
   offloadSupported,
@@ -214,6 +216,8 @@ export function TrainingMemoryParams(): ReactElement {
   const fp8LoraRefusal = loraPrecisionRefusal(system, "fp8_lora");
   const trainsOnCpu = usePlatformStore((state) => state.isCpuTrainingHost());
   const showLowPrecision = !isMac && lowPrecisionSupported(store, system, trainsOnCpu);
+  const showMlxQat = isMac && mlxQatSupported(store, system, trainsOnCpu);
+  const qatSchemes = showMlxQat ? MLX_QAT_SCHEMES : QAT_SCHEMES;
   const showLoraBasePrecision = showLowPrecision && store.trainingMethod !== "full";
   // INT8 Full Finetuning: NVIDIA compute capability 8.0+ with a Core that has it (from /api/system).
   const showFullFinetuningPrecision =
@@ -433,7 +437,7 @@ export function TrainingMemoryParams(): ReactElement {
           </Select>
         </ParamsRow>
       )}
-      {showLowPrecision && (
+      {(showLowPrecision || showMlxQat) && (
         <>
           <ParamsRow
             label={t("studio.params.qatScheme")}
@@ -447,7 +451,7 @@ export function TrainingMemoryParams(): ReactElement {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {QAT_SCHEMES.map((value) => (
+                {qatSchemes.map((value) => (
                   <SelectItem key={value} value={value}>
                     {value === "none"
                       ? t("studio.params.offloadOff")
@@ -457,17 +461,19 @@ export function TrainingMemoryParams(): ReactElement {
               </SelectContent>
             </Select>
           </ParamsRow>
-          <ParamsSliderRow
-            label={t("studio.params.qatDistill")}
-            tooltip={t("studio.params.qatDistillTooltip")}
-            value={qatDistillAllowed(store) ? store.qatDistill : 0}
-            onChange={store.setQatDistill}
-            min={0}
-            max={1}
-            step={0.05}
-            disabled={!qatDistillAllowed(store)}
-            testId="qat-distill"
-          />
+          {!showMlxQat && (
+            <ParamsSliderRow
+              label={t("studio.params.qatDistill")}
+              tooltip={t("studio.params.qatDistillTooltip")}
+              value={qatDistillAllowed(store) ? store.qatDistill : 0}
+              onChange={store.setQatDistill}
+              min={0}
+              max={1}
+              step={0.05}
+              disabled={!qatDistillAllowed(store)}
+              testId="qat-distill"
+            />
+          )}
         </>
       )}
       {!isMac &&

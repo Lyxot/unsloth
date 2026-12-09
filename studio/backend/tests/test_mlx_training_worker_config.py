@@ -874,6 +874,33 @@ def test_mlx_base_model_gets_a_fresh_adapter():
     assert [kwargs["r"] for kwargs in wraps] == [8]
 
 
+@pytest.mark.parametrize("training_type", ["LoRA/QLoRA", "Continued Pretraining"])
+def test_mlx_qat_reaches_a_fresh_adapter_only(training_type):
+    _, wraps = _run_adapter_setup([], training_type = training_type, qat_scheme = "int4")
+    assert [kwargs.get("qat_scheme") for kwargs in wraps] == ["int4"]
+    with pytest.raises(ValueError, match = "already has adapters"):
+        _run_adapter_setup(
+            [("layers.0.self_attn.q_proj", object())],
+            training_type = training_type,
+            qat_scheme = "int4",
+        )
+
+
+def test_mlx_qat_provenance_attests_the_requested_load_width():
+    # Resume checks the attested width against the stored config, whose load_in_4bit is False under QAT.
+    tree = ast.parse(textwrap.dedent(inspect.getsource(_worker._run_mlx_training)))
+    widths = {
+        ast.unparse(kw.value)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        for kw in n.keywords
+        if kw.arg == "model_load_in_4bit"
+    }
+    assert len(widths) == 1
+    config = {"qat_scheme": "int4", "load_in_4bit": False}
+    assert eval(widths.pop(), {**vars(_worker), "config": config}) is False
+
+
 def test_mlx_cpt_trains_embedding_modules_in_full():
     _, wraps = _run_adapter_setup(
         [],
