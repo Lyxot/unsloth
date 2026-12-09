@@ -461,6 +461,16 @@ if _IS_MLX:
     del _pretok, _pretok_spec, _pretok_path
     del _raw_text, _raw_text_spec, _raw_text_path, _Path
 
+    def _patch_mlx_tool_chat_templates():
+        """TRL's tool parsers accept unsloth/* chat templates, as on CUDA; by path because unsloth.models needs torch."""
+        spec = importlib.util.spec_from_file_location(
+            "unsloth._mlx_tool_templates",
+            os.path.join(os.path.dirname(__file__), "models", "_trl_tool_templates.py"),
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.patch_trl_tool_chat_templates()
+
     def _mlx_from_pretrained(*args, **kwargs):
         # mlx-lm reads safetensors only: a GGUF request fails loudly here instead of loading something else.
         from ._gguf_load import refuse_gguf_on_mlx
@@ -1798,6 +1808,8 @@ if _IS_MLX:
                 else trainer_kwargs.get("train_dataset"),
             )
 
+            if trainer_kwargs.get("tools"):
+                _patch_mlx_tool_chat_templates()
             super().__init__(**trainer_kwargs)
             self.processing_class = (
                 processing_class
@@ -1972,6 +1984,8 @@ if _IS_MLX:
         "warmup_steps": 0,
         "weight_decay": 0.0,
     }
+    # Trainers whose TRL config does not take the policy trainers' defaults above: GKDConfig is an SFTConfig.
+    _MLX_TRL_STEM_DEFAULTS = {"GKD": {"learning_rate": 2e-5}}
     # Defaults TRL changed: stem -> first release, new defaults.
     _MLX_TRL_VERSIONED_DEFAULTS = {
         "DPO": ("0.29.0", {"max_prompt_length": None, "truncation_mode": "keep_start"}),
@@ -2241,11 +2255,122 @@ if _IS_MLX:
             (),
             False,
         ),
+        (
+            "GKD",
+            "MLXGKDTrainer",
+            "MLXGKDConfig",
+            (
+                "model",
+                "teacher_model",
+                "args",
+                "data_collator",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "compute_metrics",
+                "callbacks",
+                "optimizers",
+                "preprocess_logits_for_metrics",
+                "peft_config",
+                "formatting_func",
+            ),
+            ("teacher_model",),
+            False,
+        ),
+        (
+            "Distillation",
+            "MLXDistillationTrainer",
+            "MLXDistillationConfig",
+            (
+                "model",
+                "teacher_model",
+                "args",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "callbacks",
+                "optimizers",
+                "quantization_config",
+                "peft_config",
+                "tools",
+            ),
+            ("teacher_model", "tools"),
+            False,
+        ),
     )
+
+    # trl.experimental modules whose trainers MLX maps, by module name.
+    _MLX_TRL_EXPERIMENTAL_MODULES = {"gkd": "GKD", "distillation": "Distillation"}
+
+    def _mlx_trl_package(trl_module, name):
+        """``trl.<name>`` as loaded, else a package stub on TRL's path."""
+        import importlib.util as _importlib_util
+
+        parent_name = f"trl.{name}"
+        parent = _sys.modules.get(parent_name)
+        if parent is None:
+            try:
+                spec = _importlib_util.find_spec(parent_name)
+            except (ImportError, ValueError):
+                spec = None
+            parent = _types.ModuleType(parent_name)
+            parent.__package__ = parent_name
+            parent.__path__ = list(getattr(spec, "submodule_search_locations", None) or [])
+            parent.__spec__ = _machinery.ModuleSpec(parent_name, loader = None, is_package = True)
+            _sys.modules[parent_name] = parent
+            setattr(trl_module, name, parent)
+        return parent
+
+    def _install_mlx_trl_experimental(trl_module, mapped):
+        """Shim modules for the mapped ``trl.experimental`` trainers; the package's other modules import as usual."""
+        parent_name = "trl.experimental"
+        parent = _mlx_trl_package(trl_module, "experimental")
+        for name, stem in _MLX_TRL_EXPERIMENTAL_MODULES.items():
+            exports = [f"{stem}Config", f"{stem}Trainer"]
+            if not all(export in mapped for export in exports):
+                continue
+            full_name = f"{parent_name}.{name}"
+            module = _types.ModuleType(full_name)
+            module.__package__ = parent_name
+            module.__spec__ = _machinery.ModuleSpec(full_name, loader = None)
+            module.__all__ = exports
+            for export in exports:
+                setattr(module, export, mapped[export])
+            _sys.modules[full_name] = module
+            setattr(parent, name, module)
+            # TRL's own import paths for the two classes.
+            for submodule in (f"{name}_config", f"{name}_trainer"):
+                _sys.modules[f"{full_name}.{submodule}"] = module
+                setattr(module, submodule, module)
+        import importlib as _importlib
+        import importlib.util as _importlib_util
+
+        package = None
+        for name in ("distillation", "gkd"):
+            module = _sys.modules.get(f"{parent_name}.{name}")
+            if module is None:
+                continue
+            if package is None:  # the installed (lazy, torch-free) package, else a stub
+                try:
+                    package = _importlib.import_module("trl.trainer")
+                except ImportError:
+                    package = _mlx_trl_package(trl_module, "trainer")
+            # TRL >= 1.x keeps DistillationTrainer in trl.trainer; TRL < 1.x kept GKDTrainer there.
+            if name != "distillation":
+                try:
+                    if _importlib_util.find_spec(f"trl.trainer.{name}_trainer") is None:
+                        continue
+                except (ImportError, ValueError):
+                    continue
+            for submodule in (f"{name}_config", f"{name}_trainer"):
+                _sys.modules[f"trl.trainer.{submodule}"] = module
+                setattr(package, submodule, module)
+            for export in module.__all__:
+                setattr(package, export, mapped[export])
 
     def _mlx_trl_config_fields(stem, zoo_config):
         zoo_fields = {field.name: field for field in _dataclasses.fields(zoo_config)}
-        defaults = dict(_MLX_TRL_CONFIG_DEFAULTS)
+        defaults = {**_MLX_TRL_CONFIG_DEFAULTS, **_MLX_TRL_STEM_DEFAULTS.get(stem, {})}
         if stem in _MLX_TRL_VERSIONED_DEFAULTS:
             since, changed = _MLX_TRL_VERSIONED_DEFAULTS[stem]
             # Read the install, not trl.__version__: touching the module can pull torch.
@@ -2351,6 +2476,7 @@ if _IS_MLX:
         for _name, _shim in _mapped.items():
             setattr(_trl, _name, _shim)
         _mlx_trl_mapped_names.update(_mapped)
+        _install_mlx_trl_experimental(_trl, _mapped)
         _supported = sorted(
             _name[: -len("Trainer")] for _name in _mapped if _name.endswith("Trainer")
         )
