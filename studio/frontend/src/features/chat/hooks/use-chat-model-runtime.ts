@@ -3000,6 +3000,7 @@ export function useChatModelRuntime() {
               loadedNBatch: committedNBatch,
               ...committedServerTuning,
               // Omitted fields inherit the resident's list; an explicit [] stays empty, not null.
+              loadedMlxLoraAdapter: loadResponse.mlx_lora_adapter ?? null,
               loadedLlamaExtraArgs:
                 loadResponse.requested_llama_extra_args !== undefined
                   ? (loadResponse.requested_llama_extra_args ?? [])

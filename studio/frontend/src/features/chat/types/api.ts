@@ -314,6 +314,7 @@ export interface LoadModelResponse {
   mlx_preserve_dtype?: boolean | null;
   mlx_fast_verify_reason?: string | null;
   mlx_offload?: MlxOffloadReport | null;
+  mlx_lora_adapter?: string | null;
   chat_template?: string | null;
   speculative_type?: string | null;
   spec_draft_n_max?: number | null;
@@ -488,6 +489,7 @@ export interface InferenceStatusResponse {
   mlx_preserve_dtype?: boolean | null;
   mlx_fast_verify_reason?: string | null;
   mlx_offload?: MlxOffloadReport | null;
+  mlx_lora_adapter?: string | null;
   chat_template_override?: string | null;
   speculative_type?: string | null;
   spec_draft_n_max?: number | null;

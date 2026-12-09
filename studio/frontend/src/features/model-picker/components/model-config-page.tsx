@@ -70,12 +70,14 @@ import { usePlatformStore } from "@/config/env";
 import {
   GPU_LAYERS_AUTO,
   fetchGgufStagedMetadata,
+  getInferenceStatus,
   gpuLayersPatch,
   moeCpuOffloadApplies,
   normalizeSpeculativeType,
   readPersistedGpuMemoryMode,
   readPersistedSpeculativeType,
   resolveStagedDiffusionClassification,
+  syncInferenceStatusToStore,
   useChatRuntimeStore,
 } from "@/features/chat";
 import {
@@ -181,6 +183,8 @@ import {
   parseExtraArgs,
   sanitizeStoredExtraArgs,
 } from "../model-config/llama-extra-args";
+import { setMlxLoraAdapter } from "../api/mlx-lora-adapter";
+import { mlxLoraAdapterChoices, mlxLoraAdapterLabel } from "../model-config/mlx-lora-adapter";
 import {
   attachedLoraAdapters,
   downloadedLoraRows,
@@ -276,6 +280,7 @@ import {
   deleteEngramTable,
   formatBytes,
   listGgufVariants,
+  servedCheckpoint,
   useCachedLoraAdapters,
   useGgufVariantsCacheVersion,
 } from "@/features/hub";
@@ -3039,6 +3044,165 @@ function LoraAdapterRow({
   );
 }
 
+const MLX_LORA_ADAPTER_HINT =
+  "A LoRA adapter folder (Unsloth MLX or PEFT) trained on this base model. It attaches to the " +
+  "loaded model without reloading it; picking another one switches. A full reload detaches it; " +
+  "settings applied in place keep it.";
+
+/** Attaches to the loaded MLX base in place; the server's status is what the chip shows. */
+function MlxLoraAdapterRow() {
+  const t = useT();
+  const modelPath = useChatRuntimeStore((s) => s.params.checkpoint);
+  const loras = useChatRuntimeStore((s) => s.loras);
+  const attached = useChatRuntimeStore((s) => s.loadedMlxLoraAdapter);
+  const deviceType = usePlatformStore((s) => s.deviceType);
+  const allChoices = useMemo(() => mlxLoraAdapterChoices(loras, modelPath), [loras, modelPath]);
+  const choices = allChoices.filter((c) => c.path !== attached);
+  const attachedLabel = attached
+    ? (allChoices.find((c) => c.path === attached)?.label ?? mlxLoraAdapterLabel(attached))
+    : null;
+  const [pending, setPending] = useState(false);
+  const [pathDraft, setPathDraft] = useState("");
+  const [pickEpoch, setPickEpoch] = useState(0);
+  const [otherOpen, setOtherOpen] = useState(false);
+  const pathMode = choices.length === 0 || otherOpen;
+  const apply = async (adapterPath: string | null) => {
+    setPending(true);
+    try {
+      // The worker the next chat message reaches.
+      const { loadedModels, activeGgufVariant } = useChatRuntimeStore.getState();
+      const served = servedCheckpoint(loadedModels, modelPath, activeGgufVariant);
+      const { adapter, note } = await setMlxLoraAdapter(served, adapterPath);
+      // The chip describes the selected model, which may have changed during the request.
+      if (useChatRuntimeStore.getState().params.checkpoint === modelPath) {
+        useChatRuntimeStore.setState({ loadedMlxLoraAdapter: adapter });
+      }
+      if (note) {
+        toast.warning(note);
+      }
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+      // A failed switch can leave none attached; read it alone, as the full sync can fail elsewhere.
+      const status = await getInferenceStatus(undefined, modelPath).catch(() => null);
+      if (status && useChatRuntimeStore.getState().params.checkpoint === modelPath) {
+        useChatRuntimeStore.setState({ loadedMlxLoraAdapter: status.mlx_lora_adapter ?? null });
+      }
+      return false;
+    } finally {
+      setPending(false);
+      // Supersedes a refresh that read status before this change.
+      void syncInferenceStatusToStore({ includeLoras: false, quiet: true }).catch(() => {});
+    }
+  };
+  const attachDraft = async () => {
+    const trimmed = pathDraft.trim();
+    if (trimmed && (await apply(trimmed))) {
+      setPathDraft("");
+      setOtherOpen(false);
+    }
+  };
+  return (
+    <div className="space-y-2" data-mlx-lora-adapter-row="">
+      <div className={`${ROW_CLASS} gap-2`}>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className={LABEL_CLASS_WRAP}>{t("modelConfigPage.lora.label")}</span>
+          <InfoHint>{MLX_LORA_ADAPTER_HINT}</InfoHint>
+        </div>
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          {pathMode ? (
+            <>
+              <input
+                type="text"
+                value={pathDraft}
+                spellCheck={false}
+                autoFocus={otherOpen}
+                disabled={pending}
+                placeholder={t(choices.length > 0 ? "modelConfigPage.lora.otherPath" : "modelConfigPage.lora.path")}
+                title={loraAdapterPathPlaceholder(deviceType).replace(/-lora\.gguf$/, "")}
+                aria-label="LoRA adapter folder path"
+                onChange={(event) => setPathDraft(event.target.value)}
+                onBlur={() => {
+                  if (!pathDraft.trim()) {
+                    setOtherOpen(false);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void attachDraft();
+                  } else if (event.key === "Escape" && choices.length > 0) {
+                    event.preventDefault();
+                    setPathDraft("");
+                    setOtherOpen(false);
+                  }
+                }}
+                className="panel-field h-8 min-w-0 flex-1 truncate font-mono text-ui-12"
+              />
+              {pathDraft.trim() ? (
+                <Button type="button" variant="secondary" size="sm" disabled={pending} onClick={() => void attachDraft()}>
+                  {t("modelConfigPage.lora.attach")}
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <Select
+              key={pickEpoch}
+              disabled={pending}
+              onValueChange={(value) => {
+                if (value === OTHER_LORA_PATH) {
+                  setOtherOpen(true);
+                } else {
+                  void apply(value);
+                }
+                setPickEpoch((epoch) => epoch + 1);
+              }}
+            >
+              <SelectTrigger
+                animateRadius={false}
+                icon={ChevronDownStandardIcon}
+                iconClassName="size-3.5"
+                className={SELECT_TRIGGER_CLASS}
+                aria-label="Attach a LoRA adapter"
+              >
+                <SelectValue placeholder={pending ? "Applying..." : attached ? "Switch adapter" : t("modelConfigPage.lora.addAdapter")} />
+              </SelectTrigger>
+              <SelectContent className="menu-soft-surface ring-0 border-0 rounded-lg">
+                {choices.map((choice) => (
+                  <SelectItem key={choice.path} value={choice.path} title={choice.path}>
+                    {choice.label}
+                  </SelectItem>
+                ))}
+                <SelectItem value={OTHER_LORA_PATH}>{t("modelConfigPage.lora.otherPath")}</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      </div>
+      {attached && (
+        <ul className="flex flex-wrap gap-1.5" aria-label={t("modelConfigPage.lora.attachedAria")}>
+          <li
+            title={attached}
+            data-attached-lora=""
+            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-primary/10 py-0.5 pl-2.5 pr-1 text-ui-12 text-primary"
+          >
+            <span className="min-w-0 truncate">{attachedLabel}</span>
+            <button
+              type="button"
+              disabled={pending}
+              aria-label={t("modelConfigPage.lora.detachAria", { name: attachedLabel ?? "" })}
+              className="grid size-5 shrink-0 place-items-center rounded-full hover:bg-primary/15"
+              onClick={() => void apply(null)}
+            >
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+            </button>
+          </li>
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** The long tail of llama-server flags; validate_extra_args is the real boundary. */
 function ExtraArgsRow({
   config,
@@ -5167,6 +5331,10 @@ export function ModelConfigPage({
                   {t("modelConfigPage.context.npuExceedsEstimate", { tokens: npuContextFit.toLocaleString() })}
                 </p>
               )}
+            {/* Owner only: the adapter is a folder on the server. */}
+            {isAccountOwner && targetIsMlx && isActiveModel && !target.meta.isLora && !resolvedIsDiffusion && (
+              <MlxLoraAdapterRow />
+            )}
             <AdvancedSettingsToggle
               checked={showAdvanced}
               onCheckedChange={toggleAdvanced}

@@ -519,6 +519,7 @@ export function applyActiveModelStatusToStore(
     loadedIsDiffusion: status.is_diffusion ?? false,
     activeModelIsLocal: status.is_local_model ?? false,
     specFallbackReason: status.spec_fallback_reason ?? null,
+    loadedMlxLoraAdapter: status.mlx_lora_adapter ?? null,
     mmprojFallbackReason: status.mmproj_fallback_reason ?? null,
     loadedPlacement: loadedPlacementFrom(status),
     specDrafterKind: status.spec_drafter_kind ?? null,

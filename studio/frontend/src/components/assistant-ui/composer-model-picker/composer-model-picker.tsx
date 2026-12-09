@@ -136,6 +136,7 @@ import {
   macMlxSttRowIsRunnable,
   mediaPageForTask,
   missingExternalModel,
+  mlxLoraAdapterLabel,
   modelConfigInstanceKey,
   modelConfigTarget,
   modelConfigTargetIsResident,
@@ -4565,9 +4566,13 @@ export function ComposerModelPicker({
       ? t("composerModelPicker.chip.modelsLoaded", { count: loadedModels.length })
       : null;
   const loadedLlamaExtraArgs = useChatRuntimeStore((s) => s.loadedLlamaExtraArgs);
+  const loadedMlxLoraAdapter = useChatRuntimeStore((s) => s.loadedMlxLoraAdapter);
   const loraNames =
     !pane && chosenLoaded && !pending
-      ? attachedLoraAdapters(loadedLlamaExtraArgs).map((a) => loraAdapterLabel(a.path))
+      ? [
+          ...attachedLoraAdapters(loadedLlamaExtraArgs).map((a) => loraAdapterLabel(a.path)),
+          ...(loadedMlxLoraAdapter ? [mlxLoraAdapterLabel(loadedMlxLoraAdapter)] : []),
+        ]
       : [];
   const attachedLoraDetail =
     loraNames.length > 0 ? `LoRA: ${loraNames.join(", ")}` : null;

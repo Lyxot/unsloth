@@ -3378,6 +3378,8 @@ type ChatRuntimeStore = {
   nBatch: number | null;
   loadedNBatch: number | null;
   loadedLlamaExtraArgs: string[] | null;
+  /** MLX: the LoRA adapter folder attached in place to the loaded base, as the server reports it. */
+  loadedMlxLoraAdapter: string | null;
   nUbatch: number | null;
   loadedNUbatch: number | null;
   specDraftCacheDtype: string | null;
@@ -5541,6 +5543,7 @@ export const useChatRuntimeStore = create<ChatRuntimeStore>((set, get) => ({
   nBatch: null,
   loadedNBatch: null,
   loadedLlamaExtraArgs: null,
+  loadedMlxLoraAdapter: null,
   nUbatch: null,
   loadedNUbatch: null,
   specDraftCacheDtype: null,
@@ -6810,6 +6813,7 @@ export const useChatRuntimeStore = create<ChatRuntimeStore>((set, get) => ({
       nBatch: null,
       loadedNBatch: null,
       loadedLlamaExtraArgs: null,
+      loadedMlxLoraAdapter: null,
       nUbatch: null,
       loadedNUbatch: null,
       specDraftCacheDtype: null,

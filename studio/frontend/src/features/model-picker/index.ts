@@ -116,6 +116,7 @@ export {
 } from "./sharing";
 export { useChatPickerInventory } from "./inventory/use-chat-picker-inventory";
 export { modelDisplayName } from "./model-config/model-identity";
+export { mlxLoraAdapterLabel } from "./model-config/mlx-lora-adapter";
 export {
   exportVariantLabels,
   loraOptionLabel,
