@@ -406,12 +406,87 @@ refused(
 refused(lambda: trl.ORPOTrainer(model=model, train_dataset=[], peft_config=object()), "ORPOTrainer", "peft_config")
 refused(lambda: trl.DPOTrainer(model="org/repo", train_dataset=[]), "model")
 refused(lambda: trl.DPOTrainer(model=model, ref_model="org/repo", train_dataset=[]), "ref_model")
-for name in ("GKDTrainer", "PPOTrainer", "RewardTrainer"):
+for name in ("GKDTrainer", "NashMDTrainer"):
     trainer = getattr(trl, name, None)
     if trainer is None:
         continue
     assert getattr(trainer, "_unsloth_mlx_unsupported", False), name
     refused(trainer, name, "DPO", "GRPO", "SFT")
+""")
+
+
+@_needs_real_mlx
+def test_trl_reward_and_ppo_trainers_map_to_zoo():
+    pytest.importorskip("transformers")
+    _run_shim_probe("""
+from packaging.version import Version
+from transformers import HfArgumentParser
+from mlx_lm.models import qwen3
+from unsloth_zoo.mlx import ppo as zoo_ppo, reward as zoo_reward
+trl_version = Version(trl.__version__)
+
+def lm():
+    m = qwen3.Model(qwen3.ModelArgs(model_type="qwen3", hidden_size=32, num_hidden_layers=1, intermediate_size=64,
+        num_attention_heads=2, num_key_value_heads=1, head_dim=16, rms_norm_eps=1e-6, vocab_size=64,
+        max_position_embeddings=64, rope_theta=10000.0, tie_word_embeddings=True))
+    return m
+
+class Tok:
+    pad_token, eos_token, pad_token_id, eos_token_id = "<pad>", "<eos>", 0, 1
+    def get_vocab(self):
+        return {"<pad>": 0, "<eos>": 1}
+    def convert_tokens_to_ids(self, token):
+        return self.get_vocab()[token]
+
+assert issubclass(trl.RewardTrainer, zoo_reward.MLXRewardTrainer)
+cfg = trl.RewardConfig(output_dir="o")
+assert isinstance(cfg, zoo_reward.MLXRewardConfig)
+assert cfg.learning_rate == (1e-4 if trl_version >= Version("0.24.0") else 5e-5)
+assert (cfg.max_length, cfg.logging_steps, cfg.max_grad_norm, cfg.disable_dropout, cfg.per_device_eval_batch_size) == (1024, 10, 1.0, True, 8)
+assert cfg.max_seq_length == zoo.MLXTrainingConfig.max_seq_length, "max_length is not the SFT alias here"
+parsed = HfArgumentParser(trl.RewardConfig).parse_args_into_dataclasses(args=["--output_dir", "o", "--center_rewards_coefficient", "0.01"])[0]
+assert parsed.center_rewards_coefficient == 0.01 and parsed.learning_rate == cfg.learning_rate
+
+rows = [{"chosen_ids": [2, 3, 1], "rejected_ids": [4, 1]}] * 4
+import importlib, inspect
+from unsloth._mlx_trl_standalone import _reward_positional
+order = _reward_positional(trl_version)
+real = importlib.import_module("trl.trainer.reward_trainer").RewardTrainer
+assert order == tuple(inspect.signature(real.__init__).parameters)[1:], "positional order follows the installed TRL"
+assert _reward_positional(Version("1.8.0"))[-2:] == ("quantization_config", "peft_config")
+assert "quantization_config" not in _reward_positional(Version("1.7.0"))
+metric = lambda prediction: {}
+given = {"model": lm(), "args": trl.RewardConfig(output_dir="o", max_steps=1, center_rewards_coefficient=0.01),
+         "train_dataset": rows, "processing_class": Tok(), "compute_metrics": metric}
+r = trl.RewardTrainer(*[given.get(name) for name in order[:order.index("compute_metrics") + 1]])
+assert isinstance(r.model, zoo_reward.MLXRewardModel) and r.args.center_rewards_coefficient == 0.01
+assert r.compute_metrics is metric
+assert r.train_dataset == [{"chosen_ids": [2, 3, 1], "rejected_ids": [4, 1]}] * 4
+refused(lambda: trl.RewardTrainer(lm(), train_dataset=rows, processing_class=Tok(), peft_config=object()), "RewardTrainer", "peft_config")
+# A config from TRL's own class (imported before unsloth) keeps its settings.
+native = importlib.import_module("trl.trainer.reward_config").RewardConfig(output_dir="o", bf16=False, max_length=77, center_rewards_coefficient=0.02)
+assert (lambda a: (a.max_length, a.center_rewards_coefficient))(trl.RewardTrainer(lm(), native, train_dataset=rows, processing_class=Tok()).args) == (77, 0.02)
+refused(lambda: trl.RewardTrainer("org/repo", train_dataset=rows, processing_class=Tok()), "RewardTrainer", "model")
+
+if trl_version >= Version("0.29.0"):
+    assert getattr(getattr(trl, "PPOTrainer", None), "_unsloth_mlx_unsupported", True)
+else:
+    assert issubclass(trl.PPOTrainer, zoo_ppo.MLXPPOTrainer)
+    p_cfg = trl.PPOConfig(output_dir="o")
+    assert isinstance(p_cfg, zoo_ppo.MLXPPOConfig)
+    assert p_cfg.learning_rate == (3e-6 if trl_version >= Version("0.29.0") else 5e-5)
+    assert (p_cfg.num_ppo_epochs, p_cfg.kl_coef, p_cfg.response_length, p_cfg.num_train_epochs) == (4, 0.05, 53, 3)
+    policy, rm, vm = lm(), zoo_reward.MLXRewardModel(lm()), zoo_reward.MLXRewardModel(lm())
+    policy.freeze()
+    policy.layers[0].mlp.down_proj.unfreeze()
+    prompts = [{"input_ids": [2, 3]}] * 16
+    t = trl.PPOTrainer(p_cfg, Tok(), policy, None, rm, prompts, vm)
+    assert t.value_model is vm and t.reward_model is rm and not hasattr(p_cfg, "local_batch_size"), "the caller config stays"
+    assert (t.args.local_batch_size, t.args.num_total_batches) == (8, 6)
+    refused(lambda: trl.PPOTrainer(p_cfg, Tok(), policy, None, rm, prompts, vm, peft_config=object()), "peft_config")
+    native = importlib.import_module("trl.trainer.ppo_config").PPOConfig(output_dir="o", bf16=False, kl_coef=0.2)
+    assert trl.PPOTrainer(native, Tok(), policy, None, rm, prompts, vm).args.kl_coef == 0.2
+    refused(lambda: trl.PPOTrainer(p_cfg, Tok(), "org/repo", None, rm, prompts, vm), "PPOTrainer", "model")
 """)
 
 

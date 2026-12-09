@@ -2316,6 +2316,37 @@ if _IS_MLX:
             )
         return built
 
+    def _build_mlx_trl_standalone_trainers():
+        from ._mlx_trl_standalone import build_mlx_trl_standalone_trainers
+
+        aliases = {
+            key: value
+            for key, value in _MLX_TRAINING_ARGUMENT_ALIASES.items()
+            if key != "max_length"
+        }
+
+        def make_config(stem, zoo_config, learning_rate):
+            fields = [
+                (name, kind, learning_rate if name == "learning_rate" else default)
+                for name, kind, default in _mlx_trl_config_fields(stem, zoo_config)
+            ]
+            config_class = _dataclasses.make_dataclass(
+                f"{stem}Config",
+                fields,
+                bases = (_MLXTRLConfig, zoo_config),
+                init = False,
+                namespace = {"__module__": __name__, "_unsloth_mlx_argument_aliases": aliases},
+            )
+            globals()[f"{stem}Config"] = config_class
+            return config_class
+
+        return build_mlx_trl_standalone_trainers(
+            make_config,
+            _normalize_mlx_trainer_init_args,
+            _resolve_mlx_trl_grad_clip,
+            _coerce_mlx_training_args,
+        )
+
     from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
     from importlib.metadata import version as _package_version
 
@@ -2342,6 +2373,7 @@ if _IS_MLX:
 
         _mapped = {"SFTConfig": _MLXSFTConfig, "SFTTrainer": UnslothTrainer}
         _mapped.update(_build_mlx_trl_policy_trainers())
+        _mapped.update(_build_mlx_trl_standalone_trainers())
         for _name, _shim in _mapped.items():
             setattr(_trl, _name, _shim)
         _mlx_trl_mapped_names.update(_mapped)

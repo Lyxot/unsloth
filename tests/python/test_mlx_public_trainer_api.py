@@ -1323,20 +1323,20 @@ def test_mlx_rl_trainers_stub_with_clear_error(monkeypatch):
         def __init__(self, *args, **kwargs):
             raise AssertionError("the real torch/CUDA trainer must not run on MLX")
 
-    trl.PPOTrainer = _RealTrainer
+    trl.NashMDTrainer = _RealTrainer
+    trl.__all__ = ["NashMDTrainer"]
     monkeypatch.setitem(sys.modules, "trl", trl)
 
     unsloth._install_mlx_trl_sft_shim()
 
-    for name in ("PPOTrainer",):
+    for name in ("NashMDTrainer",):
         assert getattr(trl, name) is not _RealTrainer
         with pytest.raises(NotImplementedError) as exc:
             getattr(trl, name)(model = None, args = None)
         assert "MLX" in str(exc.value) and name in str(exc.value)
-    assert not hasattr(trl, "RewardTrainer")
-    stub = trl.PPOTrainer
+    stub = trl.NashMDTrainer
     unsloth._install_mlx_trl_sft_shim()
-    assert trl.PPOTrainer is stub
+    assert trl.NashMDTrainer is stub
 
 
 def test_mlx_rl_trainer_stub_is_lazy_import_safe(monkeypatch):
