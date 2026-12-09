@@ -1970,7 +1970,10 @@ if _IS_MLX:
     _MLX_TRL_VERSIONED_DEFAULTS = {
         "DPO": ("0.29.0", {"max_prompt_length": None, "truncation_mode": "keep_start"}),
         "GRPO": ("1.10.0", {"max_completion_length": 512}),
+        "RLOO": ("1.10.0", {"max_completion_length": 512}),
     }
+    # Defaults a TRL config sets apart from the others.
+    _MLX_TRL_STEM_DEFAULTS = {"OnlineDPO": {"learning_rate": 5e-7}}
     # What HfArgumentParser needs where zoo's own annotation is missing, too narrow or refused.
     _MLX_TRL_CONFIG_TYPES = {
         "dataset_order": _Optional[str],
@@ -2082,11 +2085,13 @@ if _IS_MLX:
             super().__init__(**kwargs)
 
         def _unsloth_mlx_coerce_args(self, args, overrides):
-            if self.preference_kind == "grpo" and args is not None:
+            grpo_config = getattr(_mlx_zoo_trainer, "MLXGRPOConfig", ())
+            if issubclass(self._unsloth_mlx_config_class, grpo_config) and args is not None:
                 # Its config resolution is not idempotent, and TRL's fills in both batch knobs zoo requires one of.
                 if overrides or not isinstance(args, (self.config_class, dict, str, os.PathLike)):
+                    stem = self._unsloth_mlx_trainer_name[: -len("Trainer")]
                     raise NotImplementedError(
-                        "Unsloth MLX: set every GRPO option on a GRPOConfig built after "
+                        f"Unsloth MLX: set every {stem} option on a {stem}Config built after "
                         "`import unsloth`, not on an existing config or the trainer."
                     )
             if isinstance(args, self.config_class) and not overrides:
@@ -2215,6 +2220,59 @@ if _IS_MLX:
             True,
         ),
         (
+            "RLOO",
+            "MLXRLOOTrainer",
+            "MLXRLOOConfig",
+            (
+                "model",
+                "reward_funcs",
+                "args",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "reward_processing_classes",
+                "callbacks",
+                "optimizers",
+                "peft_config",
+            ),
+            ("reward_funcs", "reward_processing_classes"),
+            True,
+        ),
+        (
+            # TRL kept it top-level through 0.28, with judge fourth; its rollouts follow GRPO's prompt order.
+            "OnlineDPO",
+            "MLXOnlineDPOTrainer",
+            "MLXOnlineDPOConfig",
+            (
+                "model",
+                "ref_model",
+                "reward_funcs",
+                "judge",
+                "args",
+                "data_collator",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "reward_processing_classes",
+                "peft_config",
+                "compute_metrics",
+                "callbacks",
+                "optimizers",
+                "preprocess_logits_for_metrics",
+                "reward_model",
+                "reward_processing_class",
+            ),
+            (
+                "ref_model",
+                "reward_funcs",
+                "judge",
+                "reward_processing_classes",
+                "reward_model",
+                "reward_processing_class",
+            ),
+            True,
+        ),
+        (
             "CPO",
             "MLXCPOTrainer",
             "MLXCPOConfig",
@@ -2239,7 +2297,7 @@ if _IS_MLX:
 
     def _mlx_trl_config_fields(stem, zoo_config):
         zoo_fields = {field.name: field for field in _dataclasses.fields(zoo_config)}
-        defaults = dict(_MLX_TRL_CONFIG_DEFAULTS)
+        defaults = {**_MLX_TRL_CONFIG_DEFAULTS, **_MLX_TRL_STEM_DEFAULTS.get(stem, {})}
         if stem in _MLX_TRL_VERSIONED_DEFAULTS:
             since, changed = _MLX_TRL_VERSIONED_DEFAULTS[stem]
             # Read the install, not trl.__version__: touching the module can pull torch.
