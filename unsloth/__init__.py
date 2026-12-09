@@ -910,8 +910,11 @@ if _IS_MLX:
             # Anything else set is refused. Compare to a fresh config: TrainingArguments rewrites fields at init.
             if not isinstance(args, MLXTrainingConfig) and _dataclasses.is_dataclass(args):
                 # TRL defaults bf16 on, and older transformers refuses that on a Mac.
-                precision = {"bf16": False} if hasattr(args, "bf16") else {}
-                fresh = type(args)(output_dir = args.output_dir, **precision)
+                given = {"bf16": False} if hasattr(args, "bf16") else {}
+                # TRL's ServerDistillationConfig requires it.
+                if hasattr(args, "teacher_model_server_url"):
+                    given["teacher_model_server_url"] = args.teacher_model_server_url
+                fresh = type(args)(output_dir = args.output_dir, **given)
                 for field in _dataclasses.fields(args):
                     if (
                         field.init
@@ -1985,7 +1988,10 @@ if _IS_MLX:
         "weight_decay": 0.0,
     }
     # Trainers whose TRL config does not take the policy trainers' defaults above: GKDConfig is an SFTConfig.
-    _MLX_TRL_STEM_DEFAULTS = {"GKD": {"learning_rate": 2e-5}}
+    _MLX_TRL_STEM_DEFAULTS = {
+        "GKD": {"learning_rate": 2e-5},
+        "AsyncDistillation": {"logging_steps": 1},
+    }
     # Defaults TRL changed: stem -> first release, new defaults.
     _MLX_TRL_VERSIONED_DEFAULTS = {
         "DPO": ("0.29.0", {"max_prompt_length": None, "truncation_mode": "keep_start"}),
@@ -2298,25 +2304,87 @@ if _IS_MLX:
             ("teacher_model", "tools"),
             False,
         ),
+        (
+            "ServerDistillation",
+            "MLXServerDistillationTrainer",
+            "MLXServerDistillationConfig",
+            (
+                "model",
+                "args",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "callbacks",
+                "optimizers",
+                "quantization_config",
+                "peft_config",
+            ),
+            (),
+            False,
+        ),
+        (
+            "AsyncDistillation",
+            "MLXAsyncDistillationTrainer",
+            "MLXAsyncDistillationConfig",
+            (
+                "model",
+                "args",
+                "train_dataset",
+                "processing_class",
+                "callbacks",
+                "optimizers",
+                "peft_config",
+            ),
+            ("unsloth_ga_token_mean",),
+            False,
+        ),
     )
 
     # trl.experimental modules whose trainers MLX maps, by module name.
-    _MLX_TRL_EXPERIMENTAL_MODULES = {"gkd": "GKD", "distillation": "Distillation"}
+    _MLX_TRL_EXPERIMENTAL_MODULES = {
+        "gkd": "GKD",
+        "distillation": "Distillation",
+        "server_distillation": "ServerDistillation",
+        "async_distillation": "AsyncDistillation",
+    }
+
+    def _mlx_trl_folder(name):
+        import importlib.util as _importlib_util
+        try:
+            spec = _importlib_util.find_spec(name)
+        except (ImportError, ValueError):
+            spec = None
+        return list(getattr(spec, "submodule_search_locations", None) or [])
+
+    def _mlx_trl_request_helper(module):
+        """Serves the function TRL exports from its ServerDistillationTrainer's file, which needs torch."""
+
+        def __getattr__(name):
+            if name != "build_teacher_request_inputs":
+                raise AttributeError(f"module {module.__name__!r} has no attribute {name!r}")
+            import importlib.util as _importlib_util
+
+            spec = _importlib_util.spec_from_file_location(
+                f"{module.__name__}._trl_trainer",
+                os.path.join(module.__path__[0], "server_distillation_trainer.py"),
+            )
+            original = _importlib_util.module_from_spec(spec)
+            spec.loader.exec_module(original)
+            helper = getattr(original, name)
+            helper.__module__ = module.__name__  # where a pickle finds it
+            setattr(module, name, helper)
+            return helper
+
+        return __getattr__
 
     def _mlx_trl_package(trl_module, name):
         """``trl.<name>`` as loaded, else a package stub on TRL's path."""
-        import importlib.util as _importlib_util
-
         parent_name = f"trl.{name}"
         parent = _sys.modules.get(parent_name)
         if parent is None:
-            try:
-                spec = _importlib_util.find_spec(parent_name)
-            except (ImportError, ValueError):
-                spec = None
             parent = _types.ModuleType(parent_name)
             parent.__package__ = parent_name
-            parent.__path__ = list(getattr(spec, "submodule_search_locations", None) or [])
+            parent.__path__ = _mlx_trl_folder(parent_name)
             parent.__spec__ = _machinery.ModuleSpec(parent_name, loader = None, is_package = True)
             _sys.modules[parent_name] = parent
             setattr(trl_module, name, parent)
@@ -2332,9 +2400,13 @@ if _IS_MLX:
                 continue
             full_name = f"{parent_name}.{name}"
             module = _types.ModuleType(full_name)
-            module.__package__ = parent_name
-            module.__spec__ = _machinery.ModuleSpec(full_name, loader = None)
-            module.__all__ = exports
+            module.__package__ = full_name
+            module.__path__ = _mlx_trl_folder(full_name)  # TRL's other submodules import from there
+            module.__spec__ = _machinery.ModuleSpec(full_name, loader = None, is_package = True)
+            module.__all__ = list(exports)
+            if name == "server_distillation" and module.__path__:
+                module.__getattr__ = _mlx_trl_request_helper(module)
+                module.__all__.append("build_teacher_request_inputs")
             for export in exports:
                 setattr(module, export, mapped[export])
             _sys.modules[full_name] = module
