@@ -421,6 +421,7 @@ def test_trl_reward_and_ppo_trainers_map_to_zoo():
     _run_shim_probe("""
 from packaging.version import Version
 from transformers import HfArgumentParser
+from mlx.utils import tree_flatten
 from mlx_lm.models import qwen3
 from unsloth_zoo.mlx import ppo as zoo_ppo, reward as zoo_reward
 trl_version = Version(trl.__version__)
@@ -462,11 +463,14 @@ r = trl.RewardTrainer(*[given.get(name) for name in order[:order.index("compute_
 assert isinstance(r.model, zoo_reward.MLXRewardModel) and r.args.center_rewards_coefficient == 0.01
 assert r.compute_metrics is metric
 assert r.train_dataset == [{"chosen_ids": [2, 3, 1], "rejected_ids": [4, 1]}] * 4
-refused(lambda: trl.RewardTrainer(lm(), train_dataset=rows, processing_class=Tok(), peft_config=object()), "RewardTrainer", "peft_config")
+refused(lambda: trl.RewardTrainer(lm(), train_dataset=rows, processing_class=Tok(), optimizers=(object(), None)), "RewardTrainer", "optimizers")
+from peft import LoraConfig
+r = trl.RewardTrainer(None, train_dataset=rows, processing_class=Tok(), data_collator=(collate := lambda features: features), model_init=lm,
+                      peft_config=LoraConfig(r=2, target_modules=["q_proj"]))
+assert r.data_collator is collate and any("lora_a" in name for name, _ in tree_flatten(r.model.trainable_parameters())), "TRL's options pass through"
 # A config from TRL's own class (imported before unsloth) keeps its settings.
 native = importlib.import_module("trl.trainer.reward_config").RewardConfig(output_dir="o", bf16=False, max_length=77, center_rewards_coefficient=0.02)
 assert (lambda a: (a.max_length, a.center_rewards_coefficient))(trl.RewardTrainer(lm(), native, train_dataset=rows, processing_class=Tok()).args) == (77, 0.02)
-refused(lambda: trl.RewardTrainer("org/repo", train_dataset=rows, processing_class=Tok()), "RewardTrainer", "model")
 
 if trl_version >= Version("0.29.0"):
     assert getattr(getattr(trl, "PPOTrainer", None), "_unsloth_mlx_unsupported", True)
@@ -483,10 +487,26 @@ else:
     t = trl.PPOTrainer(p_cfg, Tok(), policy, None, rm, prompts, vm)
     assert t.value_model is vm and t.reward_model is rm and not hasattr(p_cfg, "local_batch_size"), "the caller config stays"
     assert (t.args.local_batch_size, t.args.num_total_batches) == (8, 6)
-    refused(lambda: trl.PPOTrainer(p_cfg, Tok(), policy, None, rm, prompts, vm, peft_config=object()), "peft_config")
+    refused(lambda: trl.PPOTrainer(p_cfg, Tok(), policy, None, rm, prompts, vm, optimizers=(object(), None)), "optimizers")
+    adapted = trl.PPOTrainer(p_cfg, Tok(), lm(), None, rm, prompts, zoo_reward.MLXRewardModel(lm()), peft_config=LoraConfig(r=2, target_modules=["q_proj"]))
+    assert any("lora_a" in name for name, _ in tree_flatten(adapted.policy.trainable_parameters()))
     native = importlib.import_module("trl.trainer.ppo_config").PPOConfig(output_dir="o", bf16=False, kl_coef=0.2)
     assert trl.PPOTrainer(native, Tok(), policy, None, rm, prompts, vm).args.kl_coef == 0.2
     refused(lambda: trl.PPOTrainer(p_cfg, Tok(), "org/repo", None, rm, prompts, vm), "PPOTrainer", "model")
+
+import pathlib, sys, tempfile
+from unsloth._mlx_trl_standalone import _install_experimental_ppo
+root = pathlib.Path(tempfile.mkdtemp())
+trl.__spec__.submodule_search_locations = [str(root)]
+trl.__path__.append(str(root))
+(root / "experimental").mkdir()
+_install_experimental_ppo("T", "C")
+refused(lambda: importlib.import_module("trl.experimental.ppo"), "trl.experimental", kind=ImportError)
+(root / "experimental" / "ppo").mkdir(parents=True)
+_install_experimental_ppo("T", "C")
+import trl.experimental.ppo
+from trl.experimental.ppo.ppo_trainer import PPOTrainer
+assert (trl.experimental.ppo.PPOTrainer, trl.experimental.ppo.PPOConfig, PPOTrainer) == ("T", "C", "T"), "TRL 0.29+ reaches the MLX PPO where CUDA Unsloth maps it"
 """)
 
 
