@@ -1439,6 +1439,23 @@ class MlxDraftersRequest(BaseModel):
     _resolve_the_handle = field_validator("model_path")(resolve_inventory_handle)
 
 
+class MlxLoraAdapterRequest(BaseModel):
+    model_path: str = Field(..., description = "The loaded MLX base model")
+    _resolve_the_handle = field_validator("model_path", "adapter_path")(resolve_inventory_handle)
+    adapter_path: Optional[str] = Field(
+        None,
+        description = "Folder of an Unsloth MLX or PEFT LoRA adapter to attach in place, replacing "
+        "any attached one; None detaches",
+    )
+
+
+class MlxLoraAdapterResponse(BaseModel):
+    mlx_lora_adapter: Optional[str] = Field(None, description = "The adapter now attached")
+    mlx_lora_adapter_note: Optional[str] = Field(
+        None, description = "Why replies can differ from loading the adapter as a model"
+    )
+
+
 class MlxDrafter(BaseModel):
     repo_id: str = Field(..., description = "Cached Hugging Face repo, usable as spec_draft_model")
     kind: str = Field(..., description = "'mtp', 'dflash', 'dspark' or 'eagle3'")
@@ -2199,6 +2216,9 @@ class _InferenceRuntimeFields(BaseModel):
         description = "Why requested Fast Verify is not active: no_drafter, unsupported_zoo, or unsloth_zoo's reason",
     )
     mlx_offload: Optional[MlxOffloadStatus] = Field(None, description = "MLX: weights read from disk")
+    mlx_lora_adapter: Optional[str] = Field(
+        None, description = "MLX: the LoRA adapter folder attached in place to the loaded base"
+    )
     chat_template: Optional[str] = Field(
         None,
         description = "Jinja2 chat template string (from GGUF metadata or tokenizer)",

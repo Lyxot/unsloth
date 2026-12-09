@@ -42,6 +42,7 @@ HOST_PATH_HANDLE_FIELDS = frozenset(
         "resume_from_checkpoint",
         "model_snapshot_path",
         "dataset_snapshot_path",
+        "mlx_lora_adapter",
     }
 )
 

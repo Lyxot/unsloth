@@ -196,6 +196,10 @@ class _WorkerMailbox(queue.Queue):
         self.worker = worker
 
 
+class LoraAdapterUnavailable(RuntimeError):
+    """The MLX worker cannot take a LoRA adapter change right now."""
+
+
 class _LoadCancelled(Exception):
     """Internal control flow for a caller-cancelled model load."""
 
@@ -2824,6 +2828,61 @@ class InferenceOrchestrator:
                 self._gen_lock.release()
             with self._dispatcher_lifecycle_lock:
                 self._worker_reserved_for = None
+
+    def set_mlx_lora_adapter(self, model_name: str, adapter_path: Optional[str]) -> dict:
+        """Attach a LoRA adapter to the idle MLX worker's loaded base in place, or detach it with
+        None. Raises LoraAdapterUnavailable when the worker cannot take it now, ValueError when the
+        adapter is refused, RuntimeError when attaching failed."""
+        proc = self._proc
+        entry = self.models.get(model_name)
+        if entry is None or not entry.get("is_mlx") or self.active_model_name != model_name:
+            raise LoraAdapterUnavailable("Load the MLX base model first.")
+        if proc is None or not proc.is_alive():
+            raise LoraAdapterUnavailable("The model's worker is not running.")
+        with self._dispatcher_lifecycle_lock:
+            if self._worker_reserved_for is not None:
+                raise LoraAdapterUnavailable(f"The model is busy: {self._worker_reserved_for}.")
+            self._worker_reserved_for = "a LoRA adapter is being attached"
+        acquired = False
+        try:
+            if self._replies_in_flight() or not self._wait_worker_idle():
+                raise LoraAdapterUnavailable("Wait for the reply to finish, then try again.")
+            acquired = self._gen_lock.acquire(timeout = 5.0)
+            if not acquired or self._proc is not proc:
+                raise LoraAdapterUnavailable("Wait for the reply to finish, then try again.")
+            if (
+                self._unload_pending
+                or self.active_model_name != model_name
+                or self.models.get(model_name) is not entry
+            ):
+                raise LoraAdapterUnavailable("The model changed. Try again once it has loaded.")
+            with self._active_cancel_lock:
+                if self._active_cancel_events:
+                    raise LoraAdapterUnavailable("Wait for the reply to finish, then try again.")
+            # An earlier request's late reply must not answer this one.
+            request_id = str(uuid.uuid4())
+            with self._send_order_lock:
+                self._send_cmd(
+                    {
+                        "type": "set_lora_adapter",
+                        "adapter_path": adapter_path,
+                        "request_id": request_id,
+                    }
+                )
+                resp = self._wait_response(
+                    "lora_adapter_set", timeout = 300.0, expected_request_id = request_id
+                )
+            fields = resp.get("fields") or {}
+            entry["mlx_lora_adapter"] = fields.get("mlx_lora_adapter")
+            if resp.get("error"):
+                raise (ValueError if resp.get("refused") else RuntimeError)(resp["error"])
+            return fields
+        finally:
+            if acquired:
+                self._gen_lock.release()
+            with self._worker_released:
+                self._worker_reserved_for = None
+                self._worker_released.notify_all()
 
     def _claim_load_downloads(self, resp: dict) -> None:
         from hub.services.load_downloads import claim_load_downloads

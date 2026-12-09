@@ -1098,6 +1098,27 @@ def _handle_retune(backend, cmd: dict, resp_queue: Any) -> None:
     _send_response(resp_queue, {"type": "retuned", "fields": fields})
 
 
+def _handle_set_lora_adapter(backend, cmd: dict, resp_queue: Any) -> None:
+    try:
+        fields = backend.set_lora_adapter(cmd.get("adapter_path"))
+        error, refused = None, False
+    except Exception as exc:
+        logger.warning("Could not set the LoRA adapter: %s", exc)
+        entry = backend.models.get(backend.active_model_name) or {}
+        fields = {"mlx_lora_adapter": entry.get("mlx_lora_adapter")}
+        error, refused = str(exc) or type(exc).__name__, isinstance(exc, ValueError)
+    _send_response(
+        resp_queue,
+        {
+            "type": "lora_adapter_set",
+            "request_id": cmd.get("request_id"),
+            "fields": fields,
+            "error": error,
+            "refused": refused,
+        },
+    )
+
+
 def _drain_skip_generate(
     cmd: dict,
     resp_queue: Any,
@@ -2633,6 +2654,11 @@ def run_inference_process(
                     batch.close()
                     _abandon_held_commands(deferred, resp_queue)
                     _handle_retune(backend, cmd, resp_queue)
+                elif cmd_type == "set_lora_adapter":
+                    batch.cancel_all()
+                    batch.close()
+                    _abandon_held_commands(deferred, resp_queue)
+                    _handle_set_lora_adapter(backend, cmd, resp_queue)
                 elif cmd_type == "unload":
                     batch.cancel_all()
                     batch.close()

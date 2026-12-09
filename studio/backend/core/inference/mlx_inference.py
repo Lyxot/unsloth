@@ -6736,6 +6736,9 @@ class MLXInferenceBackend:
 
         self._model = None
         self._model_fusion = ExitStack()
+        self._fuses_moe = False
+        # (adapter path, the (module path, base module) pairs it replaced) of a LoRA attached in place.
+        self._runtime_lora = None
         self._tokenizer = None
         self._processor = None
         self._vlm_batch_encoding = None
@@ -6871,6 +6874,7 @@ class MLXInferenceBackend:
             self._prefill_step,
             getattr(self, "_prefill_grid", None),
             self._resume_load_args,
+            (getattr(self, "_runtime_lora", None) or (None,))[0],
         )
 
     def _resume_stores(self):
@@ -7939,6 +7943,7 @@ class MLXInferenceBackend:
         # Freed before the replacement weights are allocated, for headroom.
         self._release_inference_only()
         self._model_fusion.close()
+        self._runtime_lora = None
         import gc
 
         gc.unfreeze()
@@ -8364,6 +8369,7 @@ class MLXInferenceBackend:
         )
 
         # The worker owns fixed base weights until unload; adapter requests stay scoped.
+        self._fuses_moe = not is_lora
         if not is_lora:
             self._model_fusion.enter_context(_mlx_optional_fusion("fused_moe_gate_up", model))
         # Every rank of a distributed load must run each forward together.
@@ -8489,6 +8495,95 @@ class MLXInferenceBackend:
         }
         entry.update(fields)
         return fields
+
+    def set_lora_adapter(self, adapter_path):
+        """Attach the LoRA adapter at ``adapter_path`` to the held base in place, replacing any
+        attached one, or detach it with None. A refused switch keeps the adapter it replaced."""
+        from core.inference.mlx_lora_attach import (
+            LoraAttachRefused,
+            attach_lora_adapter,
+            detach_lora_adapter,
+        )
+
+        # Absolute, so status reports (and redacts) the folder that was attached.
+        adapter_path = adapter_path and os.path.abspath(os.path.expanduser(adapter_path))
+        entry = self.models.get(self.active_model_name)
+        if entry is None or self._model is None:
+            raise LoraAttachRefused("No MLX model is loaded.")
+        if adapter_path:
+            if entry.get("is_lora"):
+                raise LoraAttachRefused(
+                    "This model was loaded from a LoRA adapter. Load its base model to attach adapters."
+                )
+            if self._distributed_world_size > 1:
+                raise LoraAttachRefused("A distributed MLX load cannot attach a LoRA adapter.")
+            offload = entry.get("mlx_offload") or {}
+            if any(part.get("applied") for part in offload.values() if isinstance(part, dict)):
+                raise LoraAttachRefused(
+                    "An offloaded MLX load cannot attach a LoRA adapter. Turn offload off and reload."
+                )
+            # Both run the base's own weights in a layout or program an adapter cannot wrap.
+            for state, name in (
+                (self._fast_verify, "Fast Verify"),
+                (self._ane_prefill, "Neural Engine prefill"),
+            ):
+                if state["active"]:
+                    raise LoraAttachRefused(
+                        f"{name} cannot serve a LoRA adapter. Turn {name} off and reload."
+                    )
+        with self._generation_lock, self._changing_modules():
+            attached, self._runtime_lora = self._runtime_lora, None
+            if attached is not None:
+                removed = detach_lora_adapter(self._model, attached[1])
+            room = self._prompt_cache_room
+            self._clear_prompt_cache()
+            self._prompt_cache_room = room
+            entry["mlx_lora_adapter"] = None
+            note = None
+            if adapter_path:
+                # The fused MoE projections are not LoRA bases.
+                self._model_fusion.close()
+                try:
+                    # Speculative verification reads the embedding table directly.
+                    wrapped, note = attach_lora_adapter(
+                        self._model,
+                        adapter_path,
+                        embeddings = self._speculative_draft is None,
+                    )
+                except BaseException:
+                    if attached is None:
+                        self._restore_moe_fusion()
+                    else:
+                        # Back to the adapter modules it replaced, without reading the folder again.
+                        detach_lora_adapter(self._model, removed)
+                        self._runtime_lora = attached
+                        entry["mlx_lora_adapter"] = attached[0]
+                    raise
+                self._runtime_lora = (adapter_path, wrapped)
+                entry["mlx_lora_adapter"] = adapter_path
+                logger.info("Attached LoRA adapter %s (%d modules)", adapter_path, len(wrapped))
+                if note:
+                    logger.warning(note)
+            elif attached is not None:
+                self._restore_moe_fusion()
+        return {"mlx_lora_adapter": entry["mlx_lora_adapter"], "mlx_lora_adapter_note": note}
+
+    @contextmanager
+    def _changing_modules(self):
+        """Leave the generation scopes Zoo keeps entered on the modules, then mark the changed model again."""
+        kept = self._inference_only
+        self._release_inference_only()
+        try:
+            yield
+        finally:
+            if kept:
+                self._inference_only = _mlx_serve_inference_only(
+                    self._model, self._int8_prefill["active"], self._ane_prefill["active"]
+                )
+
+    def _restore_moe_fusion(self):
+        if self._fuses_moe:
+            self._model_fusion.enter_context(_mlx_optional_fusion("fused_moe_gate_up", self._model))
 
     def _warm_resident_batch(self):
         """Warm the request batch Zoo's warm-up misses: twice greedy (Qwen4 scopes build kernels only after a reply), then sampled."""
@@ -8637,6 +8732,7 @@ class MLXInferenceBackend:
 
         self._release_inference_only()
         self._model_fusion.close()
+        self._runtime_lora = None
         if self._ane_prefill["active"] and self._model is not None:
             # The Neural Engine worker can hold its last request's program past the model; a failed release must not
             # stop the unload.

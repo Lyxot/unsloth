@@ -1212,6 +1212,7 @@ class TestLoadHubDownloadExclusion:
             "mlx_fast_verify_requested",
             "mlx_fast_verify_reason",
             "mlx_offload",
+            "mlx_lora_adapter",
             "mlx_context_budget",
             "spec_draft_model",
             "chat_template_override_reason",
