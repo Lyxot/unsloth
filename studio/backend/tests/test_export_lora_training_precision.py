@@ -17,6 +17,7 @@ from huggingface_hub import constants as hf_constants
 from peft import LoraConfig, get_peft_model
 
 from core.export import export as export_mod
+from core.export.reap import local_reap_base_refusal
 from core.inference.worker import _resolve_lora_4bit
 
 BASE = "Qwen/Qwen1.5-0.5B-Chat"
@@ -534,3 +535,23 @@ def test_staged_adapter_skips_trainer_state_and_gguf_exports(tmp_path, monkeypat
     with export_mod._adapter_on_gguf_base(str(run), str(moved / "Model-Q4_K_M.gguf")) as staged:
         names = sorted(p.name for p in Path(staged).iterdir())
     assert names == ["adapter_config.json", "adapter_model.safetensors", "tokenizer.json"]
+
+
+def test_adapter_push_refuses_a_local_reap_pruned_base(tmp_path, monkeypatch):
+    model = _peft_model()
+    pruned = tmp_path / "pruned"
+    pruned.mkdir()
+    (pruned / "unsloth_reap.json").write_text("{}")
+    model.peft_config["default"].base_model_name_or_path = str(pruned)
+    backend = _backend(
+        monkeypatch, tmp_path, model, _trained_adapter(tmp_path / "run", model, STAMPS[1])
+    )
+    monkeypatch.setattr(export_mod, "HfApi", lambda **_: pytest.fail("nothing may be uploaded"))
+    ok, message, _ = backend.export_lora_adapter(
+        "", push_to_hub = True, repo_id = "owner/adapter", hf_token = "t"
+    )
+    assert not ok and "REAP pruned" in message
+    (pruned / "unsloth_reap.json").unlink()  # a plain local base is the user's to push against
+    assert local_reap_base_refusal(model) is None
+    model._unsloth_reap_saved = str(pruned)  # pruned and saved in this process
+    assert "REAP pruned" in local_reap_base_refusal(model)

@@ -1319,7 +1319,7 @@ def test_hub_uploads_delete_a_reap_report_left_in_a_reused_repo(tmp_path, monkey
         str(tmp_path / "export"), push_to_hub = True, repo_id = "model", hf_token = "hf_fake"
     )
     assert success is True, message
-    assert "reap_report.json" in seen["delete_patterns"]
+    assert {"reap_report.json", "unsloth_reap.json"} <= set(seen["delete_patterns"])
 
 
 _SHARDED = [

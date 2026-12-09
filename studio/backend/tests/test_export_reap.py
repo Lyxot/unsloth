@@ -1012,28 +1012,25 @@ def test_probe_hides_reap_on_a_mac_for_routers_mlx_refuses(monkeypatch):
     no_shared = {**m3, "text_config": {**m3["text_config"], "n_shared_experts": 0}}
     assert reap_mod.moe_info_from_config(no_shared)["num_experts"] == 128
     assert reap_mod.moe_info_from_config(klear) is None
+    # Unsloth's loader routes these as transformers does (renormalized top-k, ERNIE's routing bias).
     hunyuan = {"model_type": "hunyuan", "num_experts": 64, "moe_topk": 8, "norm_topk_prob": True}
-    assert (
-        reap_mod.moe_info_from_config(hunyuan) is None
-    )  # mlx-lm's router skips the renormalization
-    assert reap_mod.moe_info_from_config({**hunyuan, "norm_topk_prob": False})["num_experts"] == 64
+    assert reap_mod.moe_info_from_config(hunyuan)["num_experts"] == 64
     qwen2 = {
         "model_type": "qwen2_moe",
         "num_experts": 60,
         "num_experts_per_tok": 4,
         "norm_topk_prob": True,
     }
-    assert reap_mod.moe_info_from_config(qwen2) is None
+    assert reap_mod.moe_info_from_config(qwen2)["num_experts"] == 60
     ernie = {
         "model_type": "ernie4_5_moe",
         "moe_num_experts": 64,
         "moe_k": 6,
         "moe_use_aux_free": True,
     }
-    assert reap_mod.moe_info_from_config(ernie) is None  # mlx-lm drops its routing bias
-    assert reap_mod.moe_info_from_config({**ernie, "moe_use_aux_free": False})["num_experts"] == 64
+    assert reap_mod.moe_info_from_config(ernie)["num_experts"] == 64
     monkeypatch.setattr(reap_mod, "_zoo_has_mlx_reap", lambda: False)  # an older unsloth_zoo
-    assert reap_mod.moe_info_from_config({**ernie, "moe_use_aux_free": False}) is None
+    assert reap_mod.moe_info_from_config(ernie) is None
     monkeypatch.setattr(reap_mod, "_zoo_has_mlx_reap", lambda: True)
     asked = []
     monkeypatch.setattr(reap_mod.importlib.util, "find_spec", asked.append)

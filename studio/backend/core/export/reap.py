@@ -30,8 +30,6 @@ _STATEFUL_MODEL_TYPES = frozenset({"glm_moe_dsa", "glm5_next", "glm5_next_text",
 _HASH_ROUTED_MODEL_TYPES = frozenset({"deepseek_v4"})
 # MLX also refuses routers that scale the expert input or rescale the routed sum per token.
 _MLX_REFUSED_MODEL_TYPES = frozenset({"llama4", "llama4_text", "klear"})
-# mlx-lm routers that skip the top-k renormalization a config's norm_topk_prob asks for.
-_MLX_UNNORMALIZED_ROUTERS = frozenset({"qwen2_moe", "hunyuan"})
 _N_GROUP_KEYS = ("n_group", "num_expert_group")
 _TOPK_GROUP_KEYS = ("topk_group", "top_k_group")
 REPORT_NAME = "reap_report.json"
@@ -293,14 +291,6 @@ def moe_info_from_config(
         return None
     if mlx and _mlx_packs_shared_expert(config):
         return None
-    if mlx and any(
-        h.get("model_type") in _MLX_UNNORMALIZED_ROUTERS
-        and h.get("norm_topk_prob")
-        or h.get("model_type") == "ernie4_5_moe"
-        and h.get("moe_use_aux_free")  # mlx-lm drops the routing bias
-        for h in holders
-    ):
-        return None
     if mlx and not _zoo_has_mlx_reap():
         return None
     experts = first(_NUM_EXPERTS_KEYS)
@@ -533,6 +523,24 @@ def apply_reap(
     report = getattr(model, "_unsloth_reap_report", None) or {}
     kept = len(next(iter(report.values()), []))
     return True, f"REAP kept {kept} experts per MoE layer in {len(report)} layers."
+
+
+def local_reap_base_refusal(model: Any) -> Optional[str]:
+    """An adapter for a REAP pruned base saved only to a local folder cannot be loaded anywhere else; Unsloth's own
+    adapter push refuses it, and Unsloth Studio uploads the adapter itself."""
+    bases = [getattr(model, "_hf_repo", None)]  # MLX
+    peft_config = getattr(model, "peft_config", None)
+    if isinstance(peft_config, dict):
+        bases += [getattr(c, "base_model_name_or_path", None) for c in peft_config.values()]
+    if not getattr(model, "_unsloth_reap_saved", None) and not any(
+        base and os.path.isfile(os.path.join(str(base), "unsloth_reap.json")) for base in bases
+    ):
+        return None
+    return (
+        "This adapter's base is a REAP pruned model saved to a local folder, so a pushed adapter "
+        "could not be loaded anywhere else. Nothing was uploaded. Push the pruned base to the Hub "
+        "first and train on it from there, or push a merged model instead."
+    )
 
 
 def gguf_report_name(gguf: str) -> str:

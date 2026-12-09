@@ -666,6 +666,7 @@ _REAP_REPORT = "reap_report.json"
 # Root weights an earlier export left: a stale model.safetensors shadows a new shard index.
 _FULL_WEIGHT_DELETE_PATTERNS = [
     _REAP_REPORT,
+    "unsloth_reap.json",  # REAP provenance, written beside the report
     "model.safetensors",
     "model-?????-of-?????.safetensors",
     "model.safetensors.index.json",
@@ -3535,6 +3536,11 @@ class ExportBackend:
             )
         if not self.is_peft:
             return False, "This is not a PEFT model. No adapter to export.", None
+        if push_to_hub:
+            from core.export.reap import local_reap_base_refusal
+            refusal = local_reap_base_refusal(self.current_model)
+            if refusal:
+                return False, refusal, None
 
         resolved_format, format_error = _resolve_adapter_format(adapter_format)
         if format_error:
