@@ -411,7 +411,7 @@ refused(
 refused(lambda: trl.ORPOTrainer(model=model, train_dataset=[], peft_config=object()), "ORPOTrainer", "peft_config")
 refused(lambda: trl.DPOTrainer(model="org/repo", train_dataset=[]), "model")
 refused(lambda: trl.DPOTrainer(model=model, ref_model="org/repo", train_dataset=[]), "ref_model")
-for name in ("GKDTrainer", "PPOTrainer", "RewardTrainer"):
+for name in ("PPOTrainer", "RewardTrainer"):
     trainer = getattr(trl, name, None)
     if trainer is None:
         continue
@@ -467,6 +467,32 @@ assert grpo.loss_type == "dapo"
 assert trl.KTOConfig(output_dir="o").loss_type == "kto"
 assert trl.CPOConfig(output_dir="o").loss_type == "sigmoid"
 assert trl.SFTConfig(output_dir="o").loss_type == "nll"
+# GKD and Distillation: TRL's names, defaults, positional teacher and trl.experimental modules.
+from trl.experimental.gkd import GKDConfig, GKDTrainer
+from trl.experimental.gkd.gkd_config import GKDConfig as GKDConfigModule  # TRL's submodule path
+assert GKDConfigModule is GKDConfig
+from trl.experimental.distillation import DistillationTrainer
+assert (GKDTrainer, GKDConfig, DistillationTrainer) == (trl.GKDTrainer, trl.GKDConfig, trl.DistillationTrainer)
+assert issubclass(DistillationTrainer, zoo.MLXDistillationTrainer)
+import trl.trainer.distillation_trainer  # TRL >= 1.x's module, by every import form
+from trl.trainer import DistillationTrainer as CanonicalTrainer
+from trl.trainer.distillation_config import DistillationConfig as CanonicalConfig
+assert trl.trainer.distillation_trainer.DistillationTrainer is CanonicalTrainer is trl.DistillationTrainer
+assert CanonicalConfig is trl.DistillationConfig
+import importlib
+assert importlib.import_module("trl.trainer").__file__.endswith("__init__.py")  # an installed trl.trainer is kept
+import os
+if os.path.exists(os.path.join(os.path.dirname(trl.trainer.__file__), "gkd_trainer.py")):  # TRL < 1.x's GKD paths
+    from trl.trainer import GKDTrainer as LegacyTrainer
+    from trl.trainer.gkd_config import GKDConfig as LegacyConfig
+    assert (LegacyTrainer, LegacyConfig) == (trl.GKDTrainer, trl.GKDConfig)
+gkd = trl.GKDConfig(output_dir="o")
+assert (gkd.learning_rate, gkd.lmbda, gkd.beta, gkd.temperature) == (2e-5, 0.5, 0.5, 0.9)
+assert (trl.DistillationConfig(output_dir="o").learning_rate, trl.DistillationConfig(output_dir="o").beta) == (1e-6, 1.0)
+assert trl.GKDTrainer(model, "base", gkd, None, [], None, tok)._gkd_teacher == "base"
+import types
+refused(lambda: trl.DistillationTrainer(model, None, trl.DistillationConfig(output_dir="o"), [], None, types.SimpleNamespace(eos_token_id=0)),
+        "DistillationTrainer needs a teacher_model", kind=ValueError)
 
 over = trl.DPOTrainer(model=model, args=trl.DPOConfig(output_dir="o"), train_dataset=[], max_grad_norm=0, dataset_order="default").args
 assert (over.max_grad_norm, over.dataset_order) == (0, "default")
@@ -491,6 +517,19 @@ for trainer in (trl.DPOTrainer(model=model, train_dataset=[]), trl.SFTTrainer(mo
 other = object()
 assert trl.DPOTrainer(model=model, train_dataset=[], processing_class=other).tokenizer is other
 assert trl.SFTTrainer(model=model, train_dataset=[], data_collator=unsloth.UnslothVisionDataCollator(model, other)).processing_class is other
+""")
+
+
+@_needs_real_mlx
+def test_distillation_tools_accept_unsloths_chat_templates():
+    _run_shim_probe("""
+import contextlib, sys, types
+known = trl.chat_template_utils = sys.modules["trl.chat_template_utils"] = types.ModuleType("trl.chat_template_utils")
+known.add_response_schema = lambda tokenizer: tokenizer
+for tools, patched in ((None, False), ([print], True)):
+    with contextlib.suppress(Exception):  # the stub model cannot train
+        trl.DistillationTrainer(model=model, teacher_model="base", train_dataset=[], processing_class=tok, tools=tools)
+    assert hasattr(known.add_response_schema, "_unsloth_tool_template_patched") is patched
 """)
 
 
@@ -670,6 +709,9 @@ exec("from trl import *", namespace)
 for stem in ("SFT", "DPO", "ORPO", "KTO", "GRPO", "CPO"):
     assert namespace[stem + "Trainer"] is getattr(trl, stem + "Trainer"), stem
     assert namespace[stem + "Config"] is getattr(trl, stem + "Config"), stem
+from trl.trainer import DistillationTrainer
+from trl.trainer.distillation_config import DistillationConfig
+assert (DistillationTrainer, DistillationConfig) == (trl.DistillationTrainer, trl.DistillationConfig)
 """,
         before_unsloth = "import sys\nsys.modules['trl'] = None\n",
     )
