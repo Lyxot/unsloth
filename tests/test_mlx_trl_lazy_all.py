@@ -455,6 +455,46 @@ refused(lambda: trl.DPOConfig(output_dir="o", f_divergence_type="alpha_divergenc
 
 
 @_needs_real_mlx
+def test_trl_experimental_paths_serve_the_mlx_trainers():
+    # A newer TRL's layout: Online DPO under trl.experimental without judge, and AsyncGRPO's old path,
+    # imported before unsloth.
+    _run_shim_probe(
+        """
+import trl.experimental.online_dpo as package
+from trl.experimental.online_dpo import OnlineDPOConfig, OnlineDPOTrainer
+from trl.experimental.online_dpo.online_dpo_trainer import OnlineDPOTrainer as module_trainer
+from trl.experimental.online_dpo.online_dpo_config import OnlineDPOConfig as module_config
+from trl.experimental.async_grpo import AsyncGRPOConfig, AsyncGRPOTrainer
+assert package.__all__ == ["OnlineDPOTrainer", "Rollout", "OnlineDPOConfig"] and module_trainer is OnlineDPOTrainer
+assert OnlineDPOConfig is module_config is trl.OnlineDPOConfig and issubclass(OnlineDPOTrainer, trl.OnlineDPOTrainer)
+assert (AsyncGRPOConfig, AsyncGRPOTrainer) == (trl.AsyncGRPOConfig, trl.AsyncGRPOTrainer)
+reward = lambda completions, **_: [0.0] * len(completions)
+od = OnlineDPOTrainer(model, None, [reward], OnlineDPOConfig(max_steps=1, max_new_tokens=8), None, [], None, tok)
+assert isinstance(od, zoo.MLXOnlineDPOTrainer) and od.reward_funcs == [reward] and od.tokenizer is tok
+judge = type("Judge", (), {"judge": lambda self, prompts, pairs: [0] * len(pairs)})()
+assert trl.OnlineDPOTrainer(model, None, None, judge, od.args, None, []).judge is judge  # the top-level name keeps judge
+assert "TRL_INIT_RAN" not in os.environ  # TRL's own package source (its torch imports) runs only for a name MLX lacks
+from trl.experimental.online_dpo import *  # TRL's __all__, read from its source
+from trl.experimental.online_dpo.harness import X
+assert (Rollout, X, os.environ["TRL_INIT_RAN"]) == (1, 2, "1") and issubclass(OnlineDPOTrainer, zoo.MLXOnlineDPOTrainer)
+""",
+        before_unsloth = (
+            "import os, tempfile, trl\n"
+            "root = tempfile.mkdtemp()\n"
+            "for rel, text in {'experimental/__init__.py': '', 'experimental/async_grpo/__init__.py': 'AsyncGRPOConfig = AsyncGRPOTrainer = None', "
+            "'experimental/online_dpo/__init__.py': 'import os\\nos.environ[\"TRL_INIT_RAN\"] = \"1\"\\nRollout = 1\\n__all__ = [\"OnlineDPOTrainer\", \"Rollout\"]', 'experimental/online_dpo/harness.py': 'X = 2', "
+            "'experimental/online_dpo/online_dpo_trainer.py': "
+            "'class OnlineDPOTrainer:\\n    def sync(self, judge): pass\\n    def __init__(self, model, ref_model=None, reward_funcs=None, args=None, "
+            "data_collator=None, train_dataset=None, eval_dataset=None, processing_class=None): pass\\n'}.items():\n"
+            "    os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)\n"
+            "    open(os.path.join(root, rel), 'w').write(text)\n"
+            "trl.__path__.insert(0, root)\n"
+            "import trl.experimental.async_grpo\n"
+        ),
+    )
+
+
+@_needs_real_mlx
 def test_trl_config_defaults_match_trl():
     _run_shim_probe("""
 assert trl.SFTConfig(output_dir="o", eval_strategy="steps").eval_steps == 10

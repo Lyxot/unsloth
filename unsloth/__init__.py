@@ -359,7 +359,9 @@ if _IS_MLX:
     import dataclasses as _dataclasses
     from typing import Optional as _Optional
     import inspect as _inspect
+    import ast as _ast
     import importlib.machinery as _machinery
+    import importlib.util as _importlib_util
     import sys as _sys
     import types as _types
     import warnings as _warnings
@@ -2479,6 +2481,132 @@ if _IS_MLX:
         raw_trl_all as _raw_trl_all,
     )
 
+    # trl.experimental packages holding a mapped trainer: TRL moved Online DPO there and dropped its judge
+    # argument, and keeps AsyncGRPO's old import path there.
+    _MLX_TRL_EXPERIMENTAL_TRAINERS = {
+        "online_dpo": ("OnlineDPO", "online_dpo_trainer"),
+        "async_grpo": ("AsyncGRPO", None),
+    }
+
+    def _trl_init_positional_names(path, class_name):
+        # Parsed, not imported: the real trainer module pulls torch.
+        try:
+            with open(path, encoding = "utf-8") as file:
+                tree = _ast.parse(file.read())
+        except (OSError, SyntaxError, ValueError):
+            return None
+        for node in tree.body:
+            if isinstance(node, _ast.ClassDef) and node.name == class_name:
+                for item in node.body:
+                    if isinstance(item, _ast.FunctionDef) and item.name == "__init__":
+                        names = [arg.arg for arg in (*item.args.posonlyargs, *item.args.args)]
+                        return tuple(names[1:]) or None
+        return None
+
+    def _trl_package_all(directory):
+        # Parsed, not imported, as the positional order is: TRL's names a star import takes.
+        try:
+            with open(os.path.join(directory, "__init__.py"), encoding = "utf-8") as file:
+                tree = _ast.parse(file.read())
+        except (OSError, SyntaxError, ValueError):
+            return []
+        for node in tree.body:
+            if isinstance(node, _ast.Assign) and any(
+                isinstance(target, _ast.Name) and target.id == "__all__" for target in node.targets
+            ):
+                try:
+                    return [name for name in _ast.literal_eval(node.value) if isinstance(name, str)]
+                except ValueError:
+                    return []
+        return []
+
+    def _trl_original_attribute(name, directory, attribute):
+        """A name TRL's package exports that the MLX one does not serve (AsyncGRPO's Rollout), from TRL's own source."""
+        if attribute.startswith("__"):
+            raise AttributeError(attribute)
+        original = _trl_original_attribute.loaded.get(name)
+        if original is None:
+            spec = _importlib_util.spec_from_file_location(
+                name, os.path.join(directory, "__init__.py"), submodule_search_locations = [directory]
+            )
+            original = _importlib_util.module_from_spec(spec)
+            spec.loader.exec_module(original)
+            _trl_original_attribute.loaded[name] = original
+        try:
+            return getattr(original, attribute)
+        except AttributeError:
+            raise AttributeError(f"module {name!r} has no attribute {attribute!r}") from None
+
+    _trl_original_attribute.loaded = {}
+
+    class _MLXTRLExperimentalFinder:
+        """Serves the MLX trainers at the trl.experimental paths TRL has them; TRL's other names and submodules stay."""
+
+        def __init__(self, modules, directories):
+            self.modules, self.directories = modules, directories
+
+        def find_spec(
+            self,
+            name,
+            path = None,
+            target = None,
+        ):
+            if name in self.modules:
+                spec = _machinery.ModuleSpec(name, self)
+                if name in self.directories:
+                    spec.submodule_search_locations = [self.directories[name]]
+                return spec
+
+        def create_module(self, spec):
+            return None
+
+        def exec_module(self, module):
+            name = module.__name__
+            vars(module).update(self.modules[name])
+            if name in self.directories:
+                directory = self.directories[name]
+                module.__getattr__ = lambda attribute: _trl_original_attribute(
+                    name, directory, attribute
+                )
+
+    def _install_mlx_trl_experimental_shim(trl_module, mapped):
+        root = next(iter(getattr(trl_module, "__path__", ())), None)
+        modules, directories = {}, {}
+        for package, (stem, trainer_module) in _MLX_TRL_EXPERIMENTAL_TRAINERS.items():
+            directory = os.path.join(root or "", "experimental", package)
+            trainer, config = mapped.get(f"{stem}Trainer"), mapped.get(f"{stem}Config")
+            if root is None or trainer is None or not os.path.isdir(directory):
+                continue
+            if trainer_module is not None:
+                positional = _trl_init_positional_names(
+                    os.path.join(directory, f"{trainer_module}.py"), f"{stem}Trainer"
+                )
+                if positional is not None and positional != trainer._unsloth_mlx_positional_kwargs:
+                    trainer = type(
+                        trainer.__name__, (trainer,), {"_unsloth_mlx_positional_kwargs": positional}
+                    )
+            exports = {f"{stem}Trainer": trainer, f"{stem}Config": config}
+            name = f"trl.experimental.{package}"
+            modules[name] = {
+                **exports,
+                "__all__": list(dict.fromkeys((*_trl_package_all(directory), *exports))),
+            }
+            directories[name] = directory
+            if trainer_module is not None:
+                modules[f"{name}.{trainer_module}"] = exports
+                modules[f"{name}.{trainer_module.replace('_trainer', '_config')}"] = {
+                    f"{stem}Config": config
+                }
+        # Already imported (before unsloth): rebind what they hold.
+        for name, exports in modules.items():
+            if name in _sys.modules:
+                vars(_sys.modules[name]).update(exports)
+        _sys.meta_path[:] = [
+            finder for finder in _sys.meta_path if not isinstance(finder, _MLXTRLExperimentalFinder)
+        ]
+        if modules:
+            _sys.meta_path.insert(0, _MLXTRLExperimentalFinder(modules, directories))
+
     def _install_mlx_trl_sft_shim():
         """Install MLX-backed TRL SFT shims without replacing the TRL module."""
         _trl = _sys.modules.get("trl")
@@ -2497,6 +2625,7 @@ if _IS_MLX:
         _mapped.update(_build_mlx_trl_policy_trainers())
         for _name, _shim in _mapped.items():
             setattr(_trl, _name, _shim)
+        _install_mlx_trl_experimental_shim(_trl, _mapped)
         _mlx_trl_mapped_names.update(_mapped)
         _supported = sorted(
             _name[: -len("Trainer")] for _name in _mapped if _name.endswith("Trainer")
