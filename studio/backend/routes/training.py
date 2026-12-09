@@ -2714,14 +2714,19 @@ def _refuse_dspark_for_other_targets(request: TrainingStartRequest, via_api_key:
 
 
 def _refuse_unsupported_training_env_toggles(request: TrainingStartRequest) -> None:
-    """MLX and CPU training never run Unsloth's Trainer hooks, so these would be accepted and ignored."""
+    """CPU training never runs Unsloth's Trainer hooks, and MLX training has only unsloth-zoo's
+    background checkpoint writer, so the rest would be accepted and ignored."""
     if not (request.offload_optimizer_state or request.async_checkpoint):
         return
+    import importlib.util
+
     from core.training.training import should_use_mlx_training_backend
     from utils.hardware import hardware as _hw
 
+    async_ok = False
     if should_use_mlx_training_backend():
         where = "Apple Silicon (MLX)"
+        async_ok = importlib.util.find_spec("unsloth_zoo.mlx.async_checkpoint") is not None
     elif getattr(_hw.DEVICE, "value", None) == "cpu":
         where = "CPU-only training"
     else:
@@ -2730,10 +2735,12 @@ def _refuse_unsupported_training_env_toggles(request: TrainingStartRequest) -> N
         label
         for flag, label in (
             (request.offload_optimizer_state, "offload_optimizer_state"),
-            (request.async_checkpoint, "async_checkpoint"),
+            (request.async_checkpoint and not async_ok, "async_checkpoint"),
         )
         if flag
     ]
+    if not names:
+        return
     raise HTTPException(
         status_code = 400,
         detail = f"{' and '.join(names)} {'is' if len(names) == 1 else 'are'} not available on {where}.",

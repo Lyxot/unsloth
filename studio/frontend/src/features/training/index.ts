@@ -70,7 +70,11 @@ export type {
   TrainingConfigState,
 } from "./types/config";
 export { getModelConfig, listLocalModels } from "./api/models-api";
-export { mlxQatSupported, trainerHooksSupported, trainsOnGguf } from "./api/mappers";
+export {
+  asyncCheckpointSupported,
+  mlxQatSupported,
+  trainsOnGguf,
+} from "./api/mappers";
 export { useAutoOffload } from "./hooks/use-auto-offload";
 export type {
   DecisionCheckpoint,

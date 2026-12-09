@@ -3066,6 +3066,7 @@ def _start_mlx_stop_poller(stop_queue):
         stop_requested[0] = True
         trainer = trainer_ref[0]
         if trainer is not None:
+            trainer.save_on_stop = save
             trainer.stop_requested = True
             # Early stopping set load_best_model_at_end; a manual stop keeps the current adapters instead, since the
             # stop checkpoint stores this step's optimizer state next to them.
@@ -4443,6 +4444,8 @@ def run_mlx_training_process(
 
     if not config_prevalidated and not _validate_training_worker_config(config, event_queue):
         return
+    # The CLI adapter enters here without run_training_process; zoo's MLX trainer reads UNSLOTH_ASYNC_CHECKPOINT.
+    _apply_training_env_toggles(config)
     model_load_target = _resolve_cached_model_load_name(config)
 
     if not transformers_activated:
@@ -4614,10 +4617,19 @@ def _apply_grpo_kl_cap(config: dict) -> None:
         os.environ["UNSLOTH_GRPO_KL_CAP"] = str(kl_cap)
 
 
+# Toggles a run in this process turned on: the MLX worker can run in-process, so the next run turns them off again.
+_ENV_SET_BY_TOGGLE = set()
+
+
 def _apply_training_env_toggles(config: dict) -> None:
     for key, env in _TRAINING_ENV_TOGGLES:
         if config.get(key) is True:
-            os.environ[env] = "1"
+            if os.environ.get(env, "").strip().lower() not in ("1", "true", "yes", "on"):
+                os.environ[env] = "1"
+                _ENV_SET_BY_TOGGLE.add(env)
+        elif env in _ENV_SET_BY_TOGGLE:
+            os.environ.pop(env, None)
+            _ENV_SET_BY_TOGGLE.discard(env)
 
 
 EXPERT_LORA_LOWER_RANK_ENV = "UNSLOTH_OFFLOAD_EXPERT_LORA_LOWER_RANK"

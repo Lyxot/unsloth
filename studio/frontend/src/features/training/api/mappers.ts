@@ -307,14 +307,15 @@ export function trainsOnGguf(
   return config.trainingGguf != null && config.trainingGguf.model === config.selectedModel;
 }
 
-/** Mirrors the backend's MLX and CPU refusal; true until `/api/system` answers. */
-export function trainerHooksSupported(
+/** Background checkpoint saves: Unsloth's trainer hook on GPUs, unsloth-zoo's writer on Apple Silicon (MLX).
+ * True until `/api/system` answers. */
+export function asyncCheckpointSupported(
   system: Pick<SystemInfoResponse, "status" | "device_backend"> | null | undefined,
   cpuTrainingHost = false,
 ): boolean {
   if (cpuTrainingHost) return false;
   if (!system || system.status !== "ready") return true;
-  return system.device_backend !== "mlx" && system.device_backend !== "cpu";
+  return system.device_backend !== "cpu";
 }
 
 /** The offload fields, sent off wherever the controls are hidden. `gpuIndices` are the GPUs
@@ -555,7 +556,7 @@ export function buildTrainingStartPayload(
       config.asyncCheckpoint &&
       config.saveSteps > 0 &&
       !trainsOnGguf(config) &&
-      trainerHooksSupported(system, cpuTrainingHost),
+      asyncCheckpointSupported(system, cpuTrainingHost),
     ...offloadPayload(config, trainingGpuIndices(system?.gpu), system),
     use_rslora: loraVariants && config.loraVariant === "rslora",
     use_loftq: loraVariants && config.loraVariant === "loftq",

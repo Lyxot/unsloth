@@ -26,7 +26,7 @@ import {
   mlxOptimizerFor,
 } from "@/config/training";
 import {
-  trainerHooksSupported,
+  asyncCheckpointSupported,
   trainsOnGguf,
   useTrainingConfigStore,
 } from "@/features/training";
@@ -159,8 +159,7 @@ export function TrainingHyperparametersSection({
   const showAsyncCheckpoint =
     store.saveSteps > 0 &&
     !trainsOnGguf(store) &&
-    platformDeviceType !== "mac" &&
-    trainerHooksSupported(system, cpuTrainingHost);
+    asyncCheckpointSupported(system, cpuTrainingHost);
   const limitsCheckpoints = store.saveTotalLimit > 0;
   const isMac = platformDeviceType === "mac";
   const optimizerOptions = isMac ? MLX_OPTIMIZER_OPTIONS : OPTIMIZER_OPTIONS;
