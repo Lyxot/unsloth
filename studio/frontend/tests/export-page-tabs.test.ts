@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { resolveExportTab } from "../src/features/export/constants.ts";
+import { resolveExportTab, toggleMergedFormat } from "../src/features/export/constants.ts";
 
 import { readSrcAsync } from "./helpers/kit.ts";
 
@@ -13,6 +13,12 @@ test("the Q4NX tab falls back to LLM without an NPU", () => {
   assert.equal(resolveExportTab("q4nx", true), "q4nx");
   assert.equal(resolveExportTab("diffusion-lora", false), "diffusion-lora");
   assert.equal(resolveExportTab("llm", true), "llm");
+});
+
+test("an MLX merged format exports alone", () => {
+  assert.deepEqual(toggleMergedFormat(["16-bit"], "mlx-quantized"), ["mlx-quantized"]);
+  assert.deepEqual(toggleMergedFormat(["mlx-quantized"], "16-bit"), ["16-bit"]);
+  assert.deepEqual(toggleMergedFormat(["16-bit"], "fp8"), ["16-bit", "fp8"]);
 });
 
 test("the Export page puts each flow behind its own tab", async () => {

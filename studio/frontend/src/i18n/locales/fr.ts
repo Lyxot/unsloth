@@ -5630,7 +5630,7 @@ export const fr = {
       loraBasePrecision: "Précision de la base LoRA",
       loraBasePrecisionTooltip: "Quantifie les poids de base gelés pendant le chargement du modèle 16 bits, au lieu de QLoRA 4 bits. FP8 LoRA garde une base 16 bits et calcule ses multiplications matricielles en FP8 (NVIDIA L4 / RTX 40 ou plus récent). FP8 et FP8 block stockent les poids en FP8 (H100 ou plus récent). NVFP4 et MXFP4 les stockent sur 4 bits. LoRA uniquement ; désactive le QAT.",
       qatScheme: "QAT",
-      qatSchemeTooltip: "Entraînement tenant compte de la quantification : simule ce format quantifié pendant l'entraînement pour que le modèle reste précis une fois exporté dans ce format. S'entraîne sur une base 16 bits et utilise donc plus de VRAM que QLoRA.",
+      qatSchemeTooltip: "Entraînement tenant compte de la quantification : simule ce format quantifié pendant l'entraînement pour que le modèle reste précis une fois exporté dans ce format. Sur NVIDIA, s'entraîne sur une base 16 bits et utilise donc plus de VRAM que QLoRA ; sur Apple Silicon, LoRA s'entraîne sur la base quantifiée dans ce format.",
       qatDistill: "Distillation QAT",
       qatDistillTooltip: "Distille le modèle QAT depuis sa propre base 16 bits : la perte mélange (1 - poids) × entropie croisée et poids × distillation depuis le même modèle sans adaptateurs ni faux quantificateurs. 0 désactive (QAT simple), 1 est une distillation pure. Nécessite un schéma QAT et LoRA.",
       fullFinetuningPrecision: "Précision du fine-tuning complet",

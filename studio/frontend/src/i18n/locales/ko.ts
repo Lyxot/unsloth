@@ -5522,7 +5522,7 @@ export const ko = {
       loraBasePrecision: "LoRA 베이스 정밀도",
       loraBasePrecisionTooltip: "16비트 모델을 불러오는 동안 고정된 베이스 가중치를 4비트 QLoRA 대신 양자화합니다. FP8 LoRA는 16비트 베이스를 유지하고 행렬 곱을 FP8로 실행합니다 (NVIDIA L4 / RTX 40 이상). FP8과 FP8 block은 가중치를 FP8로 저장합니다 (H100 이상). NVFP4와 MXFP4는 4비트로 저장합니다. LoRA 전용이며 QAT를 끕니다.",
       qatScheme: "QAT",
-      qatSchemeTooltip: "양자화 인식 학습: 학습 중에 이 양자화 형식을 모사해 그 형식으로 내보낸 뒤에도 모델이 정확하게 유지되도록 합니다. 16비트 베이스에서 학습하므로 QLoRA보다 VRAM을 더 씁니다.",
+      qatSchemeTooltip: "양자화 인식 학습: 학습 중에 이 양자화 형식을 모사해 그 형식으로 내보낸 뒤에도 모델이 정확하게 유지되도록 합니다. NVIDIA에서는 16비트 베이스에서 학습하므로 QLoRA보다 VRAM을 더 씁니다. Apple Silicon에서는 이 형식으로 양자화한 베이스에서 LoRA를 학습합니다.",
       qatDistill: "QAT 증류",
       qatDistillTooltip: "QAT 모델을 자체 16비트 베이스에서 증류합니다. 손실은 (1 - 가중치) × 교차 엔트로피와 어댑터와 가짜 양자화기를 끈 같은 모델에서의 가중치 × 증류를 섞습니다. 0은 끔(일반 QAT), 1은 순수 증류입니다. QAT 방식과 LoRA가 필요합니다.",
       fullFinetuningPrecision: "전체 파인튜닝 정밀도",

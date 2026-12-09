@@ -992,7 +992,8 @@ class TrainingStartRequest(BaseModel):
         description = (
             "Quantization-aware training: fake quantize the weights in this scheme while training so the "
             "model keeps its accuracy once quantized to it. LoRA passes it to get_peft_model, Full "
-            "Finetuning to from_pretrained. Needs a 16-bit base (load_in_4bit false or left out). null = off"
+            "Finetuning to from_pretrained. Needs a 16-bit base (load_in_4bit false or left out); Apple Silicon "
+            "(MLX) LoRA QAT loads the base at the scheme's width itself. null = off"
         ),
     )
     qat_distill: Optional[float] = Field(

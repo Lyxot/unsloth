@@ -189,33 +189,31 @@ def test_platform_refusals(platform, field, value):
         _validate_low_precision_platform(request, {"parallel": {"launcher": "multi_process"}})
 
 
-@pytest.mark.parametrize("scheme", ["int4", "int8"])
-def test_mlx_runs_lora_qat_at_zoo_widths(platform, scheme):
+@pytest.mark.parametrize("scheme", ["int4", "int8", "nvfp4", "mxfp8"])
+def test_mlx_runs_qat_at_zoo_widths(platform, scheme):
     from routes.training import _validate_low_precision_platform
     from utils.hardware import hardware as hw
 
     platform(hw.DeviceType.MLX)
-    _validate_low_precision_platform(_request(qat_scheme = scheme), {})
-    _validate_low_precision_platform(
-        _request(qat_scheme = scheme, training_type = "Continued Pretraining"), {}
-    )
+    for e in ({}, {"training_type": "Full Finetuning"}, {"use_dora": True, "lora_dropout": 0.1}):
+        _validate_low_precision_platform(_request(qat_scheme = scheme, **e), {})
 
 
 @pytest.mark.parametrize(
     "overrides, match",
     [
-        ({"qat_scheme": "fp8-int4"}, "int4 or int8"),
-        ({"qat_scheme": "nvfp4"}, "NVIDIA"),
-        ({"qat_scheme": "int4", "training_type": "Full Finetuning"}, "LoRA/QLoRA"),
-        ({"qat_scheme": "int4", "use_dora": True}, "DoRA"),
-        ({"qat_scheme": "int4", "lora_dropout": 0.05}, "dropout 0"),
+        ({"qat_scheme": "fp8-int4"}, "int4, int8, nvfp4, mxfp8"),
+        ({"qat_scheme": "int4", "use_dora": True, "older_zoo": True}, "newer unsloth-zoo"),
+        ({"qat_scheme": "int4", "qat_distill": 0.5}, "no 16-bit teacher"),
     ],
 )
-def test_mlx_refuses_qat_zoo_cannot_train(platform, overrides, match):
+def test_mlx_refuses_qat_zoo_cannot_train(platform, monkeypatch, overrides, match):
     from routes.training import _validate_low_precision_platform
     from utils.hardware import hardware as hw
 
     platform(hw.DeviceType.MLX)
+    if overrides.pop("older_zoo", False):
+        monkeypatch.delattr("unsloth_zoo.mlx.qat.apply_mlx_full_finetuning_qat")
     with pytest.raises(HTTPException, match = match) as err:
         _validate_low_precision_platform(_request(**overrides), {})
     assert err.value.status_code == 400
@@ -248,6 +246,9 @@ def test_mlx_worker_loads_the_base_at_the_qat_width():
         "load_in_4bit": False,
         "load_in_8bit": True,
     }
+    kw = _mlx_load_precision_kwargs
+    assert kw({"qat_scheme": "mxfp8"}) == {"load_in_4bit": False, "load_in_fp8": True}
+    assert kw({"qat_scheme": "nvfp4"}, False) == {"load_in_4bit": False, "qat_scheme": "nvfp4"}
     assert _mlx_load_precision_kwargs({"load_in_4bit": False}) == {"load_in_4bit": False}
 
 

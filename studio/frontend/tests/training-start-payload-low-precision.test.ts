@@ -209,14 +209,15 @@ test("hidden wherever the backend refuses them, and sent as off there", () => {
   assert.equal(lowPrecisionSupported(other, CUDA), true);
 });
 
-test("Apple Silicon sends LoRA QAT at zoo's widths and loads the base itself", () => {
+test("Apple Silicon sends QAT at zoo's widths and loads the base itself", () => {
   const mac = system("mlx");
   for (const [method, scheme, sent] of [
     ["qlora", "int4", "int4"],
     ["lora", "int8", "int8"],
     ["cpt", "int4", "int4"],
+    ["qlora", "nvfp4", "nvfp4"],
     ["qlora", "fp8-int4", null],
-    ["full", "int4", null],
+    ["full", "mxfp8", "mxfp8"],
   ] as const) {
     const config = { ...CONFIG, trainingMethod: method, qatScheme: scheme } as TrainingConfigState;
     const payload = buildTrainingStartPayload(config, null, mac);

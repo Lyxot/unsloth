@@ -5861,7 +5861,7 @@ export const vi = {
       loraBasePrecision: "Độ chính xác nền LoRA",
       loraBasePrecisionTooltip: "Lượng tử hóa trọng số nền được đóng băng khi tải mô hình 16 bit, thay cho QLoRA 4 bit. FP8 LoRA giữ nền 16 bit và chạy phép nhân ma trận bằng FP8 (NVIDIA L4 / RTX 40 trở lên). FP8 và FP8 block lưu trọng số ở FP8 (H100 trở lên). NVFP4 và MXFP4 lưu ở 4 bit. Chỉ cho LoRA; tắt QAT.",
       qatScheme: "QAT",
-      qatSchemeTooltip: "Huấn luyện nhận biết lượng tử hóa: mô phỏng định dạng lượng tử này khi huấn luyện để mô hình vẫn chính xác sau khi xuất ở định dạng đó. Huấn luyện trên nền 16 bit nên dùng nhiều VRAM hơn QLoRA.",
+      qatSchemeTooltip: "Huấn luyện nhận biết lượng tử hóa: mô phỏng định dạng lượng tử này khi huấn luyện để mô hình vẫn chính xác sau khi xuất ở định dạng đó. Trên NVIDIA, huấn luyện trên nền 16 bit nên dùng nhiều VRAM hơn QLoRA; trên Apple Silicon, LoRA huấn luyện trên nền đã lượng tử hóa sang định dạng này.",
       qatDistill: "Chưng cất QAT",
       qatDistillTooltip: "Chưng cất mô hình QAT từ chính nền 16-bit của nó: hàm mất mát kết hợp (1 - trọng số) × cross-entropy với trọng số × chưng cất từ cùng mô hình khi tắt adapter và bộ lượng tử hóa giả lập. 0 là tắt (QAT thường), 1 là chưng cất thuần. Cần một lược đồ QAT và LoRA.",
       fullFinetuningPrecision: "Độ chính xác tinh chỉnh toàn bộ",

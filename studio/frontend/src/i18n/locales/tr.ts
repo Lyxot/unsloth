@@ -5866,7 +5866,7 @@ export const tr = {
       loraBasePrecision: "LoRA taban hassasiyeti",
       loraBasePrecisionTooltip: "16 bit model yüklenirken dondurulmuş taban ağırlıklarını 4 bit QLoRA yerine nicemler. FP8 LoRA 16 bit tabanı korur ve matris çarpımlarını FP8 ile yapar (NVIDIA L4 / RTX 40 veya daha yeni). FP8 ve FP8 block ağırlıkları FP8 olarak saklar (H100 veya daha yeni). NVFP4 ve MXFP4 onları 4 bitte saklar. Yalnızca LoRA; QAT'yi kapatır.",
       qatScheme: "QAT",
-      qatSchemeTooltip: "Nicemleme farkındalıklı eğitim: modelin bu biçimde dışa aktarıldığında doğru kalması için eğitim sırasında bu nicemlenmiş biçimi taklit eder. 16 bit taban üzerinde eğitir, bu yüzden QLoRA'dan fazla VRAM kullanır.",
+      qatSchemeTooltip: "Nicemleme farkındalıklı eğitim: modelin bu biçimde dışa aktarıldığında doğru kalması için eğitim sırasında bu nicemlenmiş biçimi taklit eder. NVIDIA'da 16 bit taban üzerinde eğitir, bu yüzden QLoRA'dan fazla VRAM kullanır; Apple Silicon'da LoRA, bu biçime nicemlenmiş taban üzerinde eğitilir.",
       qatDistill: "QAT damıtma",
       qatDistillTooltip: "QAT modelini kendi 16 bit tabanından damıtır: kayıp, (1 - ağırlık) × çapraz entropiyi, adaptörleri ve sahte nicemleyicileri kapalı aynı modelden ağırlık × damıtma ile karıştırır. 0 kapalıdır (düz QAT), 1 saf damıtmadır. Bir QAT şeması ve LoRA gerekir.",
       fullFinetuningPrecision: "Tam ince ayar hassasiyeti",

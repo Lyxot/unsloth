@@ -5444,7 +5444,7 @@ export const zhCN = {
       loraBasePrecision: "LoRA 基座精度",
       loraBasePrecisionTooltip: "在加载 16 位模型时量化冻结的基座权重，替代 4 位 QLoRA。FP8 LoRA 保留 16 位基座，并以 FP8 执行矩阵乘法（NVIDIA L4 / RTX 40 或更新）。FP8 和 FP8 block 以 FP8 存储权重（H100 或更新）。NVFP4 和 MXFP4 以 4 位存储。仅限 LoRA；会关闭 QAT。",
       qatScheme: "QAT",
-      qatSchemeTooltip: "量化感知训练：训练时模拟此量化格式，使模型以该格式导出后仍保持准确。在 16 位基座上训练，因此比 QLoRA 占用更多显存。",
+      qatSchemeTooltip: "量化感知训练：训练时模拟此量化格式，使模型以该格式导出后仍保持准确。在 NVIDIA 上于 16 位基座上训练，因此比 QLoRA 占用更多显存；在 Apple Silicon 上，LoRA 在量化为此格式的基座上训练。",
       qatDistill: "QAT 蒸馏",
       qatDistillTooltip: "从模型自身的 16 位基座蒸馏 QAT 模型：损失为 (1 - 权重) × 交叉熵 加上 权重 × 来自关闭适配器和伪量化器的同一模型的蒸馏。0 为关闭（普通 QAT），1 为纯蒸馏。需要 QAT 方案和 LoRA。",
       fullFinetuningPrecision: "全量微调精度",

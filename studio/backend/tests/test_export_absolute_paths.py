@@ -354,6 +354,54 @@ def test_gguf_export_keeps_a_gguf_it_could_not_relocate(tmp_path, monkeypatch):
     assert (roots[0] / "model_gguf" / "converted.gguf").read_bytes() == b"gguf"
 
 
+@pytest.mark.parametrize(
+    "vision, quantized, format_type, saved",
+    [
+        (True, False, "4-bit (FP4)", None),
+        (True, True, "4-bit (FP4)", "merged_4bit"),
+        (True, "qat grids", "4-bit (FP4)", "merged_4bit"),
+        (False, False, "4-bit (FP4)", "merged_4bit"),
+        (True, False, "16-bit (FP16)", "merged_16bit"),
+    ],
+)
+def test_mlx_quantized_export_refuses_a_vision_model_it_would_save_dense(
+    tmp_path, monkeypatch, vision, quantized, format_type, saved
+):
+    _install_export_backend_stubs(monkeypatch)
+    export_mod = _load_module("test_core_export_mlx_vlm", "core/export/export.py", monkeypatch)
+    monkeypatch.setattr(export_mod, "resolve_export_write_dir", lambda _value: tmp_path / "out")
+    mlx = types.ModuleType("unsloth_zoo.mlx")
+    mlx.utils = types.SimpleNamespace(
+        _is_vlm_model = lambda _model: False,
+        _get_model_config = lambda _model: {"vision_config": {}} if vision else {},
+        _has_vision_config = lambda config: "vision_config" in config,
+        _model_has_quantized_module = lambda _model: quantized is True,
+    )
+    monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx", mlx)
+    methods = []
+
+    class _Model:
+        _unsloth_lora_qat_grids = {"proj": {}} if quantized == "qat grids" else None
+
+        def save_pretrained_merged(
+            self,
+            _path,
+            _tokenizer = None,
+            save_method = None,
+            **_kwargs,
+        ):
+            methods.append(save_method)
+
+    backend = export_mod.ExportBackend.__new__(export_mod.ExportBackend)
+    backend.__dict__.update(
+        current_model = _Model(), current_tokenizer = object(), current_checkpoint = None, decision = None
+    )
+    success, message, _ = backend.export_merged_model(str(tmp_path / "out"), format_type)
+    assert methods == ([saved] if saved else []), message
+    if not saved:
+        assert success is False and "vision model" in message
+
+
 def test_gguf_export_fails_when_owned_output_has_no_gguf(tmp_path, monkeypatch):
     _install_export_backend_stubs(monkeypatch)
     export_mod = _load_module(

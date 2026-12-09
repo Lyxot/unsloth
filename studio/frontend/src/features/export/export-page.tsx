@@ -113,6 +113,7 @@ import {
   getEstimatedSize,
   MOE_GGUF_ADAPTER_HINT,
   mergedFormatPayload,
+  toggleMergedFormat,
 } from "./constants";
 import {
   getCachedCheckpoints,
@@ -297,6 +298,7 @@ export function ExportPage() {
     () =>
       MERGED_FORMATS.filter((f) => {
         if (f.backend === "compressed") return hasNvidia;
+        if (f.backend === "mlx") return isMacHost;
         // torchao is hidden on NVIDIA, macOS/MLX and where torchao cannot load.
         if (f.backend === "torchao")
           return !hasNvidia && !isMacHost && !torchaoUnavailable;
@@ -311,9 +313,7 @@ export function ExportPage() {
     [hasNvidia, isMacHost, torchaoUnavailable, qatScheme],
   );
   const toggleFormat = useCallback((value: string) => {
-    setSelectedFormats((prev) =>
-      prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value],
-    );
+    setSelectedFormats((prev) => toggleMergedFormat(prev, value));
   }, []);
   // Wait for hardware to load: before that hasNvidia reads false.
   useEffect(() => {

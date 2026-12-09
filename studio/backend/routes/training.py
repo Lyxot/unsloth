@@ -1528,27 +1528,27 @@ def _validate_low_precision_platform(request: TrainingStartRequest, training_kwa
         raise HTTPException(status_code = 400, detail = f"{chosen} {reason}.")
 
 
-# unsloth_zoo/mlx/qat.py: weight-only affine LoRA QAT, at the width the base loads in.
-_MLX_QAT_SCHEMES = ("int4", "int8")
-
-
 def _mlx_qat_refusal(request: TrainingStartRequest) -> Optional[str]:
-    if request.qat_scheme not in _MLX_QAT_SCHEMES:
-        return "needs an NVIDIA (or Intel XPU) GPU; Apple Silicon (MLX) QAT is int4 or int8"
     import importlib.util
 
     if importlib.util.find_spec("unsloth_zoo.mlx.qat") is None:
         return "needs a newer unsloth-zoo on Apple Silicon (MLX)"
     if request.qat_distill:
         return "cannot use qat_distill on Apple Silicon (MLX), whose LoRA base is already quantized, so there is no 16-bit teacher"
-    if request.training_type == "Full Finetuning":
+    from unsloth_zoo.mlx import qat
+
+    schemes = [s for s in getattr(qat, "SUPPORTED_SCHEMES", ("int4", "int8")) if s != "auto"]
+    if request.qat_scheme not in schemes:
         return (
-            "trains LoRA adapters on Apple Silicon (MLX); pick LoRA/QLoRA or Continued Pretraining"
+            f"needs an NVIDIA (or Intel XPU) GPU; Apple Silicon (MLX) QAT is {', '.join(schemes)}"
         )
-    if request.use_dora:
-        return "cannot train DoRA adapters on Apple Silicon (MLX)"
-    if (request.lora_dropout or 0) > 0:
-        return "folds the adapter into the quantized weight on Apple Silicon (MLX), so it needs LoRA dropout 0"
+    # Older zoos ran LoRA QAT only, and refused DoRA and LoRA dropout.
+    if not hasattr(qat, "apply_mlx_full_finetuning_qat") and (
+        request.training_type == "Full Finetuning"
+        or request.use_dora
+        or (request.lora_dropout or 0) > 0
+    ):
+        return "needs a newer unsloth-zoo for Full Finetuning, DoRA or LoRA dropout on Apple Silicon (MLX)"
     return None
 
 

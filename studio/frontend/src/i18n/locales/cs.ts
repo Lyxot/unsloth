@@ -5881,7 +5881,7 @@ export const cs = {
       loraBasePrecision: "Přesnost základu LoRA",
       loraBasePrecisionTooltip: "Kvantizuje zmrazené základní váhy při načítání 16bitového modelu, místo 4bitové QLoRA. FP8 LoRA ponechá 16bitový základ a násobení matic počítá v FP8 (NVIDIA L4 / RTX 40 nebo novější). FP8 a FP8 block ukládají váhy v FP8 (H100 nebo novější). NVFP4 a MXFP4 je ukládají ve 4 bitech. Jen LoRA; vypne QAT.",
       qatScheme: "QAT",
-      qatSchemeTooltip: "Trénink s ohledem na kvantizaci: simuluje tento kvantizovaný formát během tréninku, aby model zůstal přesný i po exportu do něj. Trénuje na 16bitovém základu, takže potřebuje více VRAM než QLoRA.",
+      qatSchemeTooltip: "Trénink s ohledem na kvantizaci: simuluje tento kvantizovaný formát během tréninku, aby model zůstal přesný i po exportu do něj. Na NVIDIA trénuje na 16bitovém základu, takže potřebuje více VRAM než QLoRA; na Apple Silicon trénuje LoRA na základu kvantizovaném do tohoto formátu.",
       qatDistill: "Destilace QAT",
       qatDistillTooltip: "Destiluje model QAT z jeho vlastního 16bitového základu: ztráta mísí (1 - váha) × křížovou entropii s váha × destilací ze stejného modelu bez adaptérů a simulovaných kvantizérů. 0 je vypnuto (běžné QAT), 1 je čistá destilace. Vyžaduje schéma QAT a LoRA.",
       fullFinetuningPrecision: "Přesnost plného doladění",

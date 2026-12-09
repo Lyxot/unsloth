@@ -61,9 +61,9 @@ export const QUANT_OPTIONS: {
 /**
  * Merged-export backends: "plain" (16-bit), "compressed" (compressed-tensors, NVIDIA only),
  * "torchao" (portable FP8/INT8), "qat" (torchao in a QAT run's trained scheme, shown only for
- * such runs). `needsNvidia` entries are hidden elsewhere.
+ * such runs), "mlx" (Apple Silicon only). `needsNvidia` entries are hidden elsewhere.
  */
-export type MergedBackend = "plain" | "compressed" | "torchao" | "qat";
+export type MergedBackend = "plain" | "compressed" | "torchao" | "qat" | "mlx";
 
 export type MergedFormatOption = {
   value: string;
@@ -92,6 +92,17 @@ export const MERGED_FORMATS: MergedFormatOption[] = [
     needsNvidia: false,
     hint: "Full precision, runs anywhere.",
     formatType: "16-bit (FP16)",
+  },
+  {
+    value: "mlx-quantized",
+    label: "Quantized (MLX)",
+    bits: 4,
+    backend: "mlx",
+    group: "MLX",
+    common: true,
+    needsNvidia: false,
+    hint: "Quantized on the grid QAT trained against. Without QAT, on the base's own MLX grid (4-bit for a 16-bit base).",
+    formatType: "4-bit (FP4)",
   },
   {
     value: "fp8",
@@ -211,12 +222,19 @@ export function findMergedFormat(value: string): MergedFormatOption | undefined 
   return MERGED_FORMATS.find((f) => f.value === value);
 }
 
+/** An MLX merge fuses the loaded model in place and writes to the same folder, so an MLX format exports alone. */
+export function toggleMergedFormat(selected: string[], value: string): string[] {
+  if (selected.includes(value)) return selected.filter((v) => v !== value);
+  const alone = (v: string) => findMergedFormat(v)?.backend === "mlx";
+  return alone(value) || selected.some(alone) ? [value] : [...selected, value];
+}
+
 export function mergedFormatPayload(value: string): {
   formatType: string;
   compressedMethod: string | null;
 } {
   const opt = findMergedFormat(value);
-  if (!opt || opt.backend === "plain") {
+  if (!opt || opt.backend === "plain" || opt.backend === "mlx") {
     return {
       formatType: opt?.formatType ?? "16-bit (FP16)",
       compressedMethod: null,

@@ -133,7 +133,6 @@ export function autoOffloads(
   );
 }
 
-
 type LowPrecisionModel = Pick<
   TrainingConfigState,
   | "isEmbeddingModel"
@@ -160,7 +159,7 @@ export function lowPrecisionSupported(
   return lowPrecisionModelSupported(config);
 }
 
-/** LoRA QAT on Apple Silicon (unsloth-zoo's MLX QAT): text models only, never Full Finetuning. */
+/** QAT on Apple Silicon (unsloth-zoo's MLX QAT): text models only, and like CUDA not GRPO or preference runs. */
 export function mlxQatSupported(
   config: LowPrecisionModel & Pick<TrainingConfigState, "trainingMethod" | "isVisionModel">,
   system: Pick<SystemInfoResponse, "status" | "device_backend"> | null | undefined,
@@ -170,7 +169,6 @@ export function mlxQatSupported(
     !cpuTrainingHost &&
     system?.status === "ready" &&
     system.device_backend === "mlx" &&
-    config.trainingMethod !== "full" &&
     config.trainingMethod !== "grpo" &&
     config.trainingMethod !== "preference" &&
     !config.isVisionModel &&

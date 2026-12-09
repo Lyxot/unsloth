@@ -1323,6 +1323,20 @@ def _adapter_on_gguf_base(checkpoint_path: str, gguf_base: str):
         yield staged
 
 
+def _mlx_saves_vlm_dense(model) -> bool:
+    """unsloth-zoo's merged_4bit writes an unquantized vision model at full precision."""
+    from unsloth_zoo.mlx import utils as mlx_utils
+
+    vision = mlx_utils._is_vlm_model(model) or mlx_utils._has_vision_config(
+        mlx_utils._get_model_config(model)
+    )
+    # A 16-bit export unpacks the loaded model but keeps the grids of its QAT run, which merged_4bit returns to.
+    quantized = mlx_utils._model_has_quantized_module(model) or getattr(
+        model, "_unsloth_lora_qat_grids", None
+    )
+    return bool(vision) and not quantized
+
+
 class ExportBackend:
     # {"layout", "adapter_only"} for a decision checkpoint (GGUF only), else None.
     decision: Optional[dict] = None
@@ -2332,6 +2346,13 @@ class ExportBackend:
 
             if _IS_MLX:
                 mlx_save_method = "merged_4bit" if format_type == "4-bit (FP4)" else "merged_16bit"
+                if mlx_save_method == "merged_4bit" and _mlx_saves_vlm_dense(self.current_model):
+                    return (
+                        False,
+                        "Quantized (MLX) export is not available for a vision model with 16-bit "
+                        "weights. Export it as 16-bit, or train it with QLoRA and run this export first.",
+                        None,
+                    )
             elif is_compressed or is_torchao:
                 save_method = compressed_alias
             elif format_type == "4-bit (FP4)":

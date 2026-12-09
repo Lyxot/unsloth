@@ -2943,13 +2943,19 @@ def _mlx_checkpoint_holds_adamw_state(checkpoint, optim) -> bool:
     return bool(moments["v"]) and moments["v"] == moments["m"]
 
 
-def _mlx_load_precision_kwargs(config: dict) -> dict:
-    """MLX QAT simulates the merge into the quantized base, so the base loads at the scheme's width."""
+_MLX_QAT_BASE_WIDTH = {"int8": "load_in_8bit", "nvfp4": "load_in_nvfp4", "mxfp8": "load_in_fp8"}
+
+
+def _mlx_load_precision_kwargs(config: dict, use_lora: bool = True) -> dict:
+    """LoRA QAT simulates the merge into the quantized base, so the base loads at the scheme's width; a full
+    fine-tune loads 16-bit and fake-quantizes its own weights."""
     scheme = config.get("qat_scheme")
+    if scheme and not use_lora:
+        return {"load_in_4bit": False, "qat_scheme": scheme}
     if scheme == "int4":
         return {"load_in_4bit": True}
-    if scheme == "int8":
-        return {"load_in_4bit": False, "load_in_8bit": True}
+    if scheme in _MLX_QAT_BASE_WIDTH:
+        return {"load_in_4bit": False, _MLX_QAT_BASE_WIDTH[scheme]: True}
     return {"load_in_4bit": config.get("load_in_4bit", True)}
 
 
@@ -3654,7 +3660,7 @@ def _run_mlx_training(
     try:
         model, tokenizer = FastMLXModel.from_pretrained(
             model_load_name,
-            **_mlx_load_precision_kwargs(config),
+            **_mlx_load_precision_kwargs(config, use_lora),
             full_finetuning = not use_lora,
             text_only = None if is_dataset_image or is_dataset_audio else True,
             token = hf_token,
@@ -3690,7 +3696,7 @@ def _run_mlx_training(
         model_revision = config.get("model_revision")
         model, tokenizer = FastMLXModel.from_pretrained(
             model_load_name,
-            **_mlx_load_precision_kwargs(config),
+            **_mlx_load_precision_kwargs(config, use_lora),
             full_finetuning = not use_lora,
             text_only = None if is_dataset_image or is_dataset_audio else True,
             token = hf_token,
@@ -3822,7 +3828,7 @@ def _run_mlx_training(
         if config.get("qat_scheme"):
             peft_kwargs["qat_scheme"] = config["qat_scheme"]
         model = FastMLXModel.get_peft_model(model, **peft_kwargs)
-    elif config.get("qat_scheme"):
+    elif use_lora and config.get("qat_scheme"):
         raise ValueError(
             f"qat_scheme '{config['qat_scheme']}' is applied when new LoRA adapters are created; "
             "this model already has adapters. Train from its base model instead."

@@ -5864,7 +5864,7 @@ export const id = {
       loraBasePrecision: "Presisi basis LoRA",
       loraBasePrecisionTooltip: "Mengkuantisasi bobot basis yang dibekukan saat model 16-bit dimuat, sebagai ganti QLoRA 4-bit. FP8 LoRA mempertahankan basis 16-bit dan menjalankan perkalian matriksnya dalam FP8 (NVIDIA L4 / RTX 40 atau lebih baru). FP8 dan FP8 block menyimpan bobot dalam FP8 (H100 atau lebih baru). NVFP4 dan MXFP4 menyimpannya dalam 4 bit. Hanya LoRA; mematikan QAT.",
       qatScheme: "QAT",
-      qatSchemeTooltip: "Pelatihan sadar kuantisasi: menyimulasikan format terkuantisasi ini selama pelatihan agar model tetap akurat setelah diekspor dalam format itu. Berlatih pada basis 16-bit, jadi memakai VRAM lebih banyak daripada QLoRA.",
+      qatSchemeTooltip: "Pelatihan sadar kuantisasi: menyimulasikan format terkuantisasi ini selama pelatihan agar model tetap akurat setelah diekspor dalam format itu. Di NVIDIA berlatih pada basis 16-bit, jadi memakai VRAM lebih banyak daripada QLoRA; di Apple Silicon, LoRA berlatih pada basis yang dikuantisasi ke format ini.",
       qatDistill: "Distilasi QAT",
       qatDistillTooltip: "Mendistilasi model QAT dari basis 16-bit miliknya sendiri: loss mencampur (1 - bobot) × cross-entropy dengan bobot × distilasi dari model yang sama tanpa adapter dan kuantisasi tiruan. 0 berarti mati (QAT biasa), 1 berarti distilasi murni. Memerlukan skema QAT dan LoRA.",
       fullFinetuningPrecision: "Presisi fine-tuning penuh",
