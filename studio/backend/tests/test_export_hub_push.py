@@ -669,6 +669,36 @@ def test_mlx_export_push_to_a_reused_folder_does_not_upload_its_leftovers(
     assert not Path(seen["folder"]).exists()
 
 
+@pytest.mark.parametrize("export", ["merged", "base"])
+def test_mlx_staged_push_uploads_the_reap_report(tmp_path, monkeypatch, export):
+    seen: dict = {}
+    backend, push = _mlx_backend(
+        monkeypatch, "test_export_hub_push_mlx_reap_report", [], seen, export
+    )
+    _reap_pruned(backend, monkeypatch)
+    sync = backend._sync_reap_report
+
+    def read_after_sync(folder):  # the staged folder is gone once the push returns
+        sync(folder)
+        seen["report"] = json.loads(Path(folder, "reap_report.json").read_text())
+
+    monkeypatch.setattr(backend, "_sync_reap_report", read_after_sync)
+    export_dir = tmp_path / "export"
+    export_dir.mkdir()
+    (export_dir / "adapters.safetensors").write_bytes(b"lora")
+
+    success, message, _path = push(
+        str(export_dir), push_to_hub = True, repo_id = "model", hf_token = "hf_fake"
+    )
+
+    assert success is True, message
+    assert (
+        backend.current_model.merges == ["merged_16bit"] * 2
+    )  # the upload came from a staged save
+    assert "reap_report.json" in seen["uploaded"]
+    assert seen["report"]["kept_experts"] == {"model.layers.0.mlp": [0, 2]}
+
+
 @pytest.mark.parametrize("export", _MLX_EXPORTS)
 def test_mlx_export_staging_failure_leaves_the_hub_untouched(tmp_path, monkeypatch, export):
     calls: list[str] = []

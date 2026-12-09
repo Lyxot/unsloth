@@ -29,6 +29,14 @@ from models.export import (
 )
 
 
+_zoo_has_mlx_reap = reap_mod._zoo_has_mlx_reap
+
+
+@pytest.fixture(autouse = True)
+def _zoo_with_mlx_reap(monkeypatch):
+    monkeypatch.setattr(reap_mod, "_zoo_has_mlx_reap", lambda: True)
+
+
 def test_moe_info_from_config_layouts():
     assert reap_mod.moe_info_from_config({"num_experts": 128, "num_experts_per_tok": 8}) == {
         "num_experts": 128,
@@ -159,6 +167,26 @@ def test_apply_reap_merges_lora_and_refuses_4bit(fake_reap, tmp_path):
     backend = _Backend(_Model(), is_peft = True)
     ok, _ = reap_mod.apply_reap(backend, {"sparsity": 0.25}, str(tmp_path))
     assert ok and backend.current_model.merged and backend.is_peft is False
+    reap_mod.discard_reap_staging(backend)
+
+
+def test_apply_reap_on_mlx_fuses_adapters_and_names_the_hub_source(
+    fake_reap, tmp_path, monkeypatch
+):
+    import os
+
+    fused = []
+    zoo_utils = types.ModuleType("unsloth_zoo.mlx.utils")
+    zoo_utils.fuse_lora_adapters = lambda model: fused.append(model) or model
+    monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx.utils", zoo_utils)
+    monkeypatch.setattr(sys.modules["unsloth"], "_IS_MLX", True, raising = False)
+    # An mlx-lm model has no transformers config; the loader records the repo it came from.
+    model = type("MlxModel", (), {"_hf_repo": "org/moe-mlx"})()
+    backend = _Backend(model, is_peft = True)
+    ok, _ = reap_mod.apply_reap(backend, {"sparsity": 0.25}, str(tmp_path))
+    assert ok and fused == [model] and backend.current_model is model and backend.is_peft is False
+    assert os.path.basename(fake_reap[0]["save_directory"]) == "moe-mlx-REAP"
+    assert model._unsloth_reap_source == "org/moe-mlx"
     reap_mod.discard_reap_staging(backend)
 
 
@@ -381,8 +409,11 @@ def _core_keys():
     }
 
 
-def test_probe_keys_cover_core():
+def test_probe_keys_cover_core(monkeypatch):
+    import utils.mlx_repair as mlx_repair
+
     # A key Core reads but the probe does not would hide REAP for a model Core can prune.
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: False)
     consts = _core_keys()
     for name in ("_NUM_EXPERTS_KEYS", "_TOP_K_KEYS"):
         assert set(consts[name]) <= set(getattr(reap_mod, name))
@@ -401,7 +432,15 @@ def test_an_alias_core_cannot_read_is_refused_up_front(monkeypatch):
     pytest.importorskip("transformers")
     from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
+    import utils.mlx_repair as mlx_repair
+
     hunyuan = {"model_type": "hunyuan_v1_moe", "num_experts": 64, "moe_topk": [8] * 32}
+    kimi = {"model_type": "kimi_linear", "num_experts": 256, "num_experts_per_token": 8}
+    # MLX reads the raw spellings from the config itself.
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: True)
+    assert reap_mod.moe_info_from_config(kimi)["top_k"] == 8
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: False)
+    assert reap_mod.moe_info_from_config(kimi) is None  # torch's Core never reads this spelling
     try:
         config_class = CONFIG_MAPPING["hunyuan_v1_moe"]
     except KeyError:
@@ -410,6 +449,9 @@ def test_an_alias_core_cannot_read_is_refused_up_front(monkeypatch):
     monkeypatch.setattr(config_class, "attribute_map", {})
     try:
         assert reap_mod.moe_info_from_config(hunyuan) is None
+        monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: True)
+        assert reap_mod.moe_info_from_config(hunyuan)["top_k"] == 8
+        monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: False)
         monkeypatch.setattr(config_class, "attribute_map", {"num_experts_per_tok": "moe_topk"})
         reap_mod._core_reads_alias.cache_clear()
         assert reap_mod.moe_info_from_config(hunyuan)["top_k"] == 8
@@ -907,8 +949,19 @@ def test_a_failed_upload_after_a_complete_local_save_still_syncs_the_report(
         ("mxfp4", True),
     ],
 )
-def test_probe_offers_reap_only_for_quantization_a_16_bit_load_unpacks(method, offered):
+def test_probe_offers_reap_only_for_quantization_a_16_bit_load_unpacks(
+    method, offered, monkeypatch
+):
+    import utils.mlx_repair as mlx_repair
+
     config = {"model_type": "qwen3_moe", "num_experts": 128, "num_experts_per_tok": 8}
+    # MLX keeps every quantized checkpoint packed, MXFP4 included.
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: True)
+    assert (
+        reap_mod.moe_info_from_config(dict(config, quantization_config = {"quant_method": method}))
+        is None
+    )
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: False)
     for holder in ("top", "text_config"):
         quant = {"quant_method": method}
         cfg = (
@@ -920,6 +973,78 @@ def test_probe_offers_reap_only_for_quantization_a_16_bit_load_unpacks(method, o
     # A bitsandbytes config from before quant_method existed reads the same.
     old_bnb = dict(config, quantization_config = {"load_in_4bit": True})
     assert reap_mod.moe_info_from_config(old_bnb) is None
+    # MLX's quantized-save field: refused on a Mac only, where MLX would load it packed.
+    mlx_4bit = dict(config, quantization = {"group_size": 64, "bits": 4})
+    assert reap_mod.moe_info_from_config(mlx_4bit) is not None
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: True)
+    assert reap_mod.moe_info_from_config(mlx_4bit) is None
+
+
+def test_probe_hides_reap_on_a_mac_for_routers_mlx_refuses(monkeypatch):
+    import utils.mlx_repair as mlx_repair
+
+    text = {"model_type": "llama4_text", "num_local_experts": 16, "num_experts_per_tok": 1}
+    scout = {"model_type": "llama4", "text_config": dict(text, model_type = "unlisted_text")}
+    klear = {"model_type": "Klear", "num_experts": 64, "num_experts_per_tok": 8}
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: False)
+    assert reap_mod.moe_info_from_config(klear) is not None
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: True)
+    assert reap_mod.moe_info_from_config(scout) is None
+    assert reap_mod.moe_info_from_config(text) is None
+    m3 = {
+        "model_type": "minimax_m3_vl",
+        "text_config": {
+            "model_type": "minimax_m3_vl",
+            "num_local_experts": 128,
+            "num_experts_per_tok": 4,
+        },
+    }
+    assert reap_mod.moe_info_from_config(m3) is None  # the shared expert joins the expert stack
+    unpacked = {**m3, "text_config": {**m3["text_config"], "pack_shared_expert": False}}
+    assert reap_mod.moe_info_from_config(unpacked)["num_experts"] == 128
+    assert (
+        reap_mod.moe_info_from_config({**m3, "pack_shared_expert": False}) is None
+    )  # read from text_config only
+    narrow = {**m3, "text_config": {**m3["text_config"], "shared_intermediate_size": 1024}}
+    assert (
+        reap_mod.moe_info_from_config(narrow)["num_experts"] == 128
+    )  # different widths stay unpacked
+    no_shared = {**m3, "text_config": {**m3["text_config"], "n_shared_experts": 0}}
+    assert reap_mod.moe_info_from_config(no_shared)["num_experts"] == 128
+    assert reap_mod.moe_info_from_config(klear) is None
+    hunyuan = {"model_type": "hunyuan", "num_experts": 64, "moe_topk": 8, "norm_topk_prob": True}
+    assert (
+        reap_mod.moe_info_from_config(hunyuan) is None
+    )  # mlx-lm's router skips the renormalization
+    assert reap_mod.moe_info_from_config({**hunyuan, "norm_topk_prob": False})["num_experts"] == 64
+    qwen2 = {
+        "model_type": "qwen2_moe",
+        "num_experts": 60,
+        "num_experts_per_tok": 4,
+        "norm_topk_prob": True,
+    }
+    assert reap_mod.moe_info_from_config(qwen2) is None
+    ernie = {
+        "model_type": "ernie4_5_moe",
+        "moe_num_experts": 64,
+        "moe_k": 6,
+        "moe_use_aux_free": True,
+    }
+    assert reap_mod.moe_info_from_config(ernie) is None  # mlx-lm drops its routing bias
+    assert reap_mod.moe_info_from_config({**ernie, "moe_use_aux_free": False})["num_experts"] == 64
+    monkeypatch.setattr(reap_mod, "_zoo_has_mlx_reap", lambda: False)  # an older unsloth_zoo
+    assert reap_mod.moe_info_from_config({**ernie, "moe_use_aux_free": False}) is None
+    monkeypatch.setattr(reap_mod, "_zoo_has_mlx_reap", lambda: True)
+    asked = []
+    monkeypatch.setattr(reap_mod.importlib.util, "find_spec", asked.append)
+    assert not _zoo_has_mlx_reap() and asked == [
+        "unsloth_zoo.mlx.reap"
+    ]  # the module, not its package
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: False)
+    assert reap_mod.moe_info_from_config(hunyuan)["num_experts"] == 64
+    assert (
+        reap_mod.moe_info_from_config(m3)["num_experts"] == 128
+    )  # torch keeps the shared expert apart
 
 
 def test_probe_hides_reap_for_an_older_modelopt_export(tmp_path, monkeypatch):
@@ -1405,19 +1530,23 @@ def test_hub_file_checks_fall_back_to_the_local_cache(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "tier, default, offered",
+    "tier, default, offered, apple_silicon",
     [
-        ("457", "5.5.0", False),
-        ("default", "4.57.6", False),  # Python 3.9: the default tier is transformers 4.57.6
-        ("default", "5.5.0", True),
-        ("530", "4.57.6", True),
-        (RuntimeError("probe failed"), "5.5.0", True),  # unknown: Core still refuses clearly
+        ("457", "5.5.0", False, False),
+        ("default", "4.57.6", False, False),  # Python 3.9: the default tier is transformers 4.57.6
+        ("default", "5.5.0", True, False),
+        ("530", "4.57.6", True, False),
+        (RuntimeError("probe failed"), "5.5.0", True, False),  # unknown: Core still refuses clearly
+        ("457", "4.57.6", True, True),  # MLX loads the model without transformers
     ],
 )
 def test_probe_hides_reap_when_the_export_would_run_transformers_4(
-    tmp_path, monkeypatch, tier, default, offered
+    tmp_path, monkeypatch, tier, default, offered, apple_silicon
 ):
+    import utils.mlx_repair as mlx_repair
     import utils.transformers_version as tv
+
+    monkeypatch.setattr(mlx_repair, "is_apple_silicon", lambda: apple_silicon)
 
     folder = tmp_path / "Mixtral-tiny"
     folder.mkdir()

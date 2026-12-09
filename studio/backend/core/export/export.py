@@ -949,6 +949,7 @@ def _push_mlx_merged(
     hf_token,
     private,
     reused_writes = None,
+    sync_reap_report = None,
 ):
     """Upload an MLX merged save; returns the repo id the Hub resolved."""
     with contextlib.ExitStack() as stack:
@@ -967,6 +968,8 @@ def _push_mlx_merged(
                 else tempfile.TemporaryDirectory()
             )
             model.save_pretrained_merged(upload_dir, tokenizer, save_method = save_method)
+            if sync_reap_report is not None:
+                sync_reap_report(upload_dir)
             written = None
         hf_api = HfApi(token = hf_token)
         repo_id = _open_hub_repo(hf_api, repo_id, private)
@@ -2486,6 +2489,7 @@ class ExportBackend:
                         hf_token = hf_token,
                         private = private,
                         reused_writes = reused_writes,
+                        sync_reap_report = self._sync_reap_report,
                     )
                 else:
                     uploaded = False
@@ -2676,6 +2680,7 @@ class ExportBackend:
                         hf_token = hf_token,
                         private = private,
                         reused_writes = reused_writes,
+                        sync_reap_report = self._sync_reap_report,
                     )
                 else:
                     base_model = base_model_id or _card_base_model(self.current_model)

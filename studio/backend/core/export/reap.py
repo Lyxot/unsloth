@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import functools
+import importlib.util
 import json
 import os
 import weakref
@@ -19,12 +20,18 @@ logger = get_logger(__name__)
 # Core's top-k keys plus the raw config.json aliases transformers maps through attribute_map.
 _NUM_EXPERTS_KEYS = ("num_experts", "num_local_experts", "n_routed_experts", "moe_num_experts")
 _TOP_K_KEYS = ("num_experts_per_tok", "top_k", "moe_top_k", "top_k_experts", "moe_topk", "moe_k")
+# MLX's pruner also reads this spelling (Kimi Linear) from the config itself.
+_MLX_TOP_K_KEYS = _TOP_K_KEYS + ("num_experts_per_token",)
 # The keys Core itself reads; any other _TOP_K_KEYS name reaches Core only through attribute_map.
 _CORE_TOP_K_KEYS = ("num_experts_per_tok", "top_k", "moe_top_k", "top_k_experts")
 # Layers passing state on (prev_* args) are refused: Core calibrates one layer at a time.
 _STATEFUL_MODEL_TYPES = frozenset({"glm_moe_dsa", "glm5_next", "glm5_next_text", "hy_v4", "zaya"})
 # Hash-routed MoE (tid2eid): Core refuses it since dropped experts cannot be remapped.
 _HASH_ROUTED_MODEL_TYPES = frozenset({"deepseek_v4"})
+# MLX also refuses routers that scale the expert input or rescale the routed sum per token.
+_MLX_REFUSED_MODEL_TYPES = frozenset({"llama4", "llama4_text", "klear"})
+# mlx-lm routers that skip the top-k renormalization a config's norm_topk_prob asks for.
+_MLX_UNNORMALIZED_ROUTERS = frozenset({"qwen2_moe", "hunyuan"})
 _N_GROUP_KEYS = ("n_group", "num_expert_group")
 _TOPK_GROUP_KEYS = ("topk_group", "top_k_group")
 REPORT_NAME = "reap_report.json"
@@ -71,17 +78,43 @@ def _core_reads_alias(model_type: str, raw: str) -> bool:
 
 
 def _top_k_core_reads(holders) -> Optional[int]:
-    """Top-k as Core's _first_attr finds it: a raw alias counts only where transformers maps it."""
+    """Top-k as Core's _first_attr finds it: a raw alias counts only where transformers maps it,
+    except on MLX, which reads the config itself."""
+    from utils.mlx_repair import is_apple_silicon
+
+    mlx = is_apple_silicon()
     for holder in holders:
-        for key in _TOP_K_KEYS:
+        for key in _MLX_TOP_K_KEYS if mlx else _TOP_K_KEYS:
             value = _first_int(holder, (key,), per_layer = True)
             if value is None:
                 continue
-            if key in _CORE_TOP_K_KEYS or _core_reads_alias(
-                str(holder.get("model_type") or ""), key
+            if (
+                mlx
+                or key in _CORE_TOP_K_KEYS
+                or _core_reads_alias(str(holder.get("model_type") or ""), key)
             ):
                 return value
     return None
+
+
+def _zoo_has_mlx_reap() -> bool:
+    """Older unsloth_zoo releases ship no MLX REAP."""
+    return importlib.util.find_spec("unsloth_zoo.mlx.reap") is not None
+
+
+def _mlx_packs_shared_expert(config: dict) -> bool:
+    """mlx-vlm's MiniMax-M3-VL stacks the shared expert as one more expert row, which REAP cannot
+    prune; its text_config decides, defaulting to packing when both widths match."""
+    if config.get("model_type") != "minimax_m3_vl":
+        return False
+    text = config.get("text_config")
+    text = text if isinstance(text, dict) else {}
+    pack = text.get("pack_shared_expert")
+    if pack is None:
+        pack = text.get("n_shared_experts", 1) == 1 and text.get(
+            "shared_intermediate_size", 3072
+        ) == text.get("intermediate_size", 3072)
+    return bool(pack)
 
 
 def _model_parallel(distributed) -> bool:
@@ -177,7 +210,11 @@ def hub_file_exists(
 
 def _export_runs_transformers_4(model: str, hf_token = None) -> bool:
     """Whether Studio loads it under transformers 4.x (4.57 tier); if unresolved the option stays,
-    and Core refuses clearly, never exporting unpruned."""
+    and Core refuses clearly, never exporting unpruned. MLX prunes without transformers' modeling code."""
+    from utils.mlx_repair import is_apple_silicon
+
+    if is_apple_silicon():
+        return False
     try:
         from utils.transformers_version import (
             TRANSFORMERS_DEFAULT_VERSION,
@@ -198,7 +235,14 @@ def hub_adapter_has_mtp_head(repo: str, hf_token = None) -> bool:
 
 
 def _quantization_allows_reap(holders, bnb_maps_to_16_bit: bool) -> bool:
+    from utils.mlx_repair import is_apple_silicon
+
+    # MLX keeps an mxfp4 checkpoint packed, and REAP needs float experts.
+    mlx = is_apple_silicon()
+    unpacked = set() if mlx else _UNPACKED_QUANT_METHODS
     for holder in holders:
+        if mlx and holder.get("quantization"):
+            return False  # an MLX quantized save, which may carry no quantization_config
         quant = holder.get("quantization_config")
         if not quant:
             continue
@@ -207,7 +251,7 @@ def _quantization_allows_reap(holders, bnb_maps_to_16_bit: bool) -> bool:
         method = str(quant.get("quant_method") or "").lower()
         if not method and (quant.get("load_in_4bit") or quant.get("load_in_8bit")):
             method = "bitsandbytes"  # configs saved before quant_method existed
-        if method in _UNPACKED_QUANT_METHODS or (method == "bitsandbytes" and bnb_maps_to_16_bit):
+        if method in unpacked or (method == "bitsandbytes" and bnb_maps_to_16_bit):
             continue
         return False
     return True
@@ -237,10 +281,27 @@ def moe_info_from_config(
         return None
     if not _quantization_allows_reap(holders, bnb_maps_to_16_bit):
         return None
+    from utils.mlx_repair import is_apple_silicon
+
+    mlx = is_apple_silicon()
+    mlx_refused = _MLX_REFUSED_MODEL_TYPES if mlx else frozenset()
     if any(
         str(h.get("model_type", "")) in _STATEFUL_MODEL_TYPES | _HASH_ROUTED_MODEL_TYPES
+        or str(h.get("model_type", "")).lower() in mlx_refused
         for h in holders
     ):
+        return None
+    if mlx and _mlx_packs_shared_expert(config):
+        return None
+    if mlx and any(
+        h.get("model_type") in _MLX_UNNORMALIZED_ROUTERS
+        and h.get("norm_topk_prob")
+        or h.get("model_type") == "ernie4_5_moe"
+        and h.get("moe_use_aux_free")  # mlx-lm drops the routing bias
+        for h in holders
+    ):
+        return None
+    if mlx and not _zoo_has_mlx_reap():
         return None
     experts = first(_NUM_EXPERTS_KEYS)
     # Core refuses up front when it cannot read the top-k, so the probe must not offer REAP then.
@@ -409,14 +470,20 @@ def apply_reap(
             "REAP cannot prune a checkpoint with an attached MTP head. Export it without expert "
             "pruning."
         )
+    import unsloth
     from core.export.export import _staging_dir
     from unsloth import FastLanguageModel
 
+    mlx = getattr(unsloth, "_IS_MLX", False)
     try:
         if getattr(backend, "is_peft", False):
             # REAP scores the fine-tuned experts, so the adapters are merged first (16-bit, in memory).
             logger.info("REAP: merging the LoRA adapters into the 16-bit base before pruning...")
-            model = model.merge_and_unload()
+            if mlx:
+                from unsloth_zoo.mlx.utils import fuse_lora_adapters
+                model = fuse_lora_adapters(model)
+            else:
+                model = model.merge_and_unload()
             backend.current_model = model
             backend.is_peft = False
             # Kept until the next load: the base export must still refuse this LoRA checkpoint.
@@ -427,7 +494,11 @@ def apply_reap(
         backend._reap_staging = staging
         sparsity, samples, dataset = key
         # save_directory repoints every later save / merge / GGUF at the pruned copy, named after the model.
-        source = str(getattr(model.config, "_name_or_path", "") or "")
+        source = str(
+            getattr(getattr(model, "config", None), "_name_or_path", "")
+            or (getattr(model, "_hf_repo", "") if mlx else "")
+            or ""
+        )
         name = Path(source.rstrip("/\\") or "model").name
         FastLanguageModel.reap_prune(
             model,

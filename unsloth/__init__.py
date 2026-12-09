@@ -509,6 +509,18 @@ if _IS_MLX:
             return FastMLXModel.get_peft_model(*args, **kwargs)
 
         @staticmethod
+        def reap_prune(*args, **kwargs):
+            try:
+                from unsloth_zoo.mlx.reap import reap_prune
+            except ModuleNotFoundError as e:
+                if e.name != "unsloth_zoo.mlx.reap":
+                    raise
+                raise ImportError(
+                    "Unsloth: REAP on MLX needs a newer unsloth_zoo: `pip install --upgrade unsloth_zoo`."
+                ) from e
+            return reap_prune(*args, **kwargs)
+
+        @staticmethod
         def for_inference(*args, **kwargs):
             return args[0] if args else None
 
