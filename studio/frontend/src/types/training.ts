@@ -86,3 +86,5 @@ export const QAT_SCHEMES: readonly QatScheme[] = [
   "mxfp8",
   "cactus",
 ];
+// unsloth-zoo's MLX LoRA QAT: weight-only affine, at the width the base loads in.
+export const MLX_QAT_SCHEMES: readonly QatScheme[] = ["none", "int4", "int8"];
