@@ -183,8 +183,13 @@ import {
   parseExtraArgs,
   sanitizeStoredExtraArgs,
 } from "../model-config/llama-extra-args";
-import { setMlxLoraAdapter } from "../api/mlx-lora-adapter";
-import { mlxLoraAdapterChoices, mlxLoraAdapterLabel } from "../model-config/mlx-lora-adapter";
+import { setMlxLoraAdapters, trackMlxLoraAdapterChange } from "../api/mlx-lora-adapter";
+import {
+  type MlxLoraAdapter,
+  mlxLoraAdapterChoices,
+  mlxLoraAdapterLabel,
+  mlxLoraAdapterList,
+} from "../model-config/mlx-lora-adapter";
 import {
   attachedLoraAdapters,
   downloadedLoraRows,
@@ -3044,38 +3049,46 @@ function LoraAdapterRow({
   );
 }
 
-const MLX_LORA_ADAPTER_HINT =
-  "A LoRA adapter folder (Unsloth MLX or PEFT) trained on this base model. It attaches to the " +
-  "loaded model without reloading it; picking another one switches. A full reload detaches it; " +
-  "settings applied in place keep it.";
-
 /** Attaches to the loaded MLX base in place; the server's status is what the chip shows. */
 function MlxLoraAdapterRow() {
   const t = useT();
   const modelPath = useChatRuntimeStore((s) => s.params.checkpoint);
   const loras = useChatRuntimeStore((s) => s.loras);
-  const attached = useChatRuntimeStore((s) => s.loadedMlxLoraAdapter);
+  const paths = useChatRuntimeStore((s) => s.loadedMlxLoraAdapters);
+  const scales = useChatRuntimeStore((s) => s.loadedMlxLoraAdapterScales);
+  const attached = useMemo(() => mlxLoraAdapterList(paths, scales), [paths, scales]);
   const deviceType = usePlatformStore((s) => s.deviceType);
   const allChoices = useMemo(() => mlxLoraAdapterChoices(loras, modelPath), [loras, modelPath]);
-  const choices = allChoices.filter((c) => c.path !== attached);
-  const attachedLabel = attached
-    ? (allChoices.find((c) => c.path === attached)?.label ?? mlxLoraAdapterLabel(attached))
-    : null;
-  const [pending, setPending] = useState(false);
+  const choices = allChoices.filter((c) => !paths.includes(c.path));
+  const labelOf = (path: string) =>
+    allChoices.find((c) => c.path === path)?.label ?? mlxLoraAdapterLabel(path);
+  const pending = useChatRuntimeStore((s) => s.mlxLoraAdapterPending);
+  const setPending = (mlxLoraAdapterPending: boolean) =>
+    useChatRuntimeStore.setState({ mlxLoraAdapterPending });
+  // A load snapshots the attached adapters, so they hold still until it finishes.
+  const modelLoading = useChatRuntimeStore((s) => s.modelLoading);
+  const busy = pending || modelLoading;
   const [pathDraft, setPathDraft] = useState("");
   const [pickEpoch, setPickEpoch] = useState(0);
   const [otherOpen, setOtherOpen] = useState(false);
   const pathMode = choices.length === 0 || otherOpen;
-  const apply = async (adapterPath: string | null) => {
+  const show = (adapters: readonly MlxLoraAdapter[]) =>
+    useChatRuntimeStore.setState({
+      loadedMlxLoraAdapters: adapters.map((a) => a.path),
+      loadedMlxLoraAdapterScales: adapters.map((a) => a.scale),
+    });
+  const apply = (next: readonly MlxLoraAdapter[]) =>
+    trackMlxLoraAdapterChange(change(next));
+  const change = async (next: readonly MlxLoraAdapter[]) => {
     setPending(true);
     try {
       // The worker the next chat message reaches.
       const { loadedModels, activeGgufVariant } = useChatRuntimeStore.getState();
       const served = servedCheckpoint(loadedModels, modelPath, activeGgufVariant);
-      const { adapter, note } = await setMlxLoraAdapter(served, adapterPath);
-      // The chip describes the selected model, which may have changed during the request.
+      const { adapters, note } = await setMlxLoraAdapters(served, next);
+      // The chips describe the selected model, which may have changed during the request.
       if (useChatRuntimeStore.getState().params.checkpoint === modelPath) {
-        useChatRuntimeStore.setState({ loadedMlxLoraAdapter: adapter });
+        show(adapters);
       }
       if (note) {
         toast.warning(note);
@@ -3083,10 +3096,10 @@ function MlxLoraAdapterRow() {
       return true;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
-      // A failed switch can leave none attached; read it alone, as the full sync can fail elsewhere.
+      // A failed change can leave none attached; read it alone, as the full sync can fail elsewhere.
       const status = await getInferenceStatus(undefined, modelPath).catch(() => null);
       if (status && useChatRuntimeStore.getState().params.checkpoint === modelPath) {
-        useChatRuntimeStore.setState({ loadedMlxLoraAdapter: status.mlx_lora_adapter ?? null });
+        show(mlxLoraAdapterList(status.mlx_lora_adapters, status.mlx_lora_adapter_scales));
       }
       return false;
     } finally {
@@ -3097,7 +3110,7 @@ function MlxLoraAdapterRow() {
   };
   const attachDraft = async () => {
     const trimmed = pathDraft.trim();
-    if (trimmed && (await apply(trimmed))) {
+    if (trimmed && (await apply([...attached, { path: trimmed, scale: 1 }]))) {
       setPathDraft("");
       setOtherOpen(false);
     }
@@ -3107,7 +3120,7 @@ function MlxLoraAdapterRow() {
       <div className={`${ROW_CLASS} gap-2`}>
         <div className="flex shrink-0 items-center gap-1.5">
           <span className={LABEL_CLASS_WRAP}>{t("modelConfigPage.lora.label")}</span>
-          <InfoHint>{MLX_LORA_ADAPTER_HINT}</InfoHint>
+          <InfoHint>{t("modelConfigPage.lora.mlxHint")}</InfoHint>
         </div>
         <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
           {pathMode ? (
@@ -3117,10 +3130,10 @@ function MlxLoraAdapterRow() {
                 value={pathDraft}
                 spellCheck={false}
                 autoFocus={otherOpen}
-                disabled={pending}
+                disabled={busy}
                 placeholder={t(choices.length > 0 ? "modelConfigPage.lora.otherPath" : "modelConfigPage.lora.path")}
                 title={loraAdapterPathPlaceholder(deviceType).replace(/-lora\.gguf$/, "")}
-                aria-label="LoRA adapter folder path"
+                aria-label={t("modelConfigPage.lora.path")}
                 onChange={(event) => setPathDraft(event.target.value)}
                 onBlur={() => {
                   if (!pathDraft.trim()) {
@@ -3140,7 +3153,7 @@ function MlxLoraAdapterRow() {
                 className="panel-field h-8 min-w-0 flex-1 truncate font-mono text-ui-12"
               />
               {pathDraft.trim() ? (
-                <Button type="button" variant="secondary" size="sm" disabled={pending} onClick={() => void attachDraft()}>
+                <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => void attachDraft()}>
                   {t("modelConfigPage.lora.attach")}
                 </Button>
               ) : null}
@@ -3148,12 +3161,12 @@ function MlxLoraAdapterRow() {
           ) : (
             <Select
               key={pickEpoch}
-              disabled={pending}
+              disabled={busy}
               onValueChange={(value) => {
                 if (value === OTHER_LORA_PATH) {
                   setOtherOpen(true);
                 } else {
-                  void apply(value);
+                  void apply([...attached, { path: value, scale: 1 }]);
                 }
                 setPickEpoch((epoch) => epoch + 1);
               }}
@@ -3163,9 +3176,9 @@ function MlxLoraAdapterRow() {
                 icon={ChevronDownStandardIcon}
                 iconClassName="size-3.5"
                 className={SELECT_TRIGGER_CLASS}
-                aria-label="Attach a LoRA adapter"
+                aria-label={t("modelConfigPage.lora.addAdapter")}
               >
-                <SelectValue placeholder={pending ? "Applying..." : attached ? "Switch adapter" : t("modelConfigPage.lora.addAdapter")} />
+                <SelectValue placeholder={t(pending ? "common.loading" : "modelConfigPage.lora.addAdapter")} />
               </SelectTrigger>
               <SelectContent className="menu-soft-surface ring-0 border-0 rounded-lg">
                 {choices.map((choice) => (
@@ -3179,24 +3192,44 @@ function MlxLoraAdapterRow() {
           )}
         </div>
       </div>
-      {attached && (
+      {attached.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" aria-label={t("modelConfigPage.lora.attachedAria")}>
-          <li
-            title={attached}
-            data-attached-lora=""
-            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-primary/10 py-0.5 pl-2.5 pr-1 text-ui-12 text-primary"
-          >
-            <span className="min-w-0 truncate">{attachedLabel}</span>
-            <button
-              type="button"
-              disabled={pending}
-              aria-label={t("modelConfigPage.lora.detachAria", { name: attachedLabel ?? "" })}
-              className="grid size-5 shrink-0 place-items-center rounded-full hover:bg-primary/15"
-              onClick={() => void apply(null)}
+          {attached.map((adapter, i) => (
+            <li
+              key={adapter.path}
+              title={adapter.path}
+              data-attached-lora=""
+              className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-primary/10 py-0.5 pl-2.5 pr-1 text-ui-12 text-primary"
             >
-              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
-            </button>
-          </li>
+              <span className="min-w-0 truncate">{labelOf(adapter.path)}</span>
+              <span aria-hidden="true">x</span>
+              <NumericValueInput
+                value={adapter.scale}
+                min={-4}
+                max={4}
+                step={0.01}
+                disabled={busy}
+                ariaLabel={t("modelConfigPage.lora.scaleAria", { name: labelOf(adapter.path) })}
+                className="h-5 w-[calc(44px*var(--ui-space-scale,1))] shrink-0 bg-transparent text-ui-12"
+                fixedWidth={true}
+                size={4}
+                onChange={(scale) => {
+                  if (scale !== adapter.scale) {
+                    void apply(attached.map((a, j) => (j === i ? { ...a, scale } : a)));
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={t("modelConfigPage.lora.detachAria", { name: labelOf(adapter.path) })}
+                className="grid size-5 shrink-0 place-items-center rounded-full hover:bg-primary/15"
+                onClick={() => void apply(attached.filter((_, j) => j !== i))}
+              >
+                <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+              </button>
+            </li>
+          ))}
         </ul>
       )}
     </div>

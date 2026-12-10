@@ -2237,6 +2237,20 @@ def _temporary_mlx_adapter_state(model, use_adapter):
     if use_adapter is not True and use_adapter is not False:
         raise TypeError("Unsloth MLX: use_adapter must be None, True, False, or a string.")
 
+    runtime = getattr(model, "_studio_runtime_lora", None)
+    if use_adapter is False and runtime:
+        from core.inference.mlx_lora_attach import detach_lora_adapter
+
+        _mlx_invalidate_inference_scopes(model)
+        removed = detach_lora_adapter(model, runtime)
+        try:
+            yield
+        finally:
+            try:
+                _mlx_invalidate_inference_scopes(model)
+            finally:
+                detach_lora_adapter(model, removed)
+        return
     adapters, unsupported = _mlx_adapter_modules(model)
     if use_adapter is True:
         if not adapters and not unsupported:
@@ -6720,6 +6734,16 @@ def _drop_clip_padding(model):
         tower.__class__ = _unpadded_tower_class(type(tower))
 
 
+def _lora_adapter_files(adapters):
+    """(path, size, mtime) of the weight and config files in each attached adapter folder."""
+    from pathlib import Path
+    return tuple(
+        (str(p), p.stat().st_size, p.stat().st_mtime_ns)
+        for path, _ in adapters
+        for p in sorted([*Path(path).glob("*.safetensors"), *Path(path).glob("*.json")])
+    )
+
+
 class MLXInferenceBackend:
     def __init__(self):
         self.models = {}
@@ -6737,7 +6761,8 @@ class MLXInferenceBackend:
         self._model = None
         self._model_fusion = ExitStack()
         self._fuses_moe = False
-        # (adapter path, the (module path, base module) pairs it replaced) of a LoRA attached in place.
+        # (the (folder, scale) pairs, the (module path, base module) pairs they replaced, their
+        # weights files' identities) of the LoRA adapters attached in place.
         self._runtime_lora = None
         self._tokenizer = None
         self._processor = None
@@ -6746,6 +6771,7 @@ class MLXInferenceBackend:
         self._reads_vision = None
         self._turboquant_refusal = ""
         self._speculative_draft = None
+        self._paused_draft = None
         self._prefill_step = None
         self._prefill_grid = None
         self._prompt_cache_mib = None
@@ -6857,6 +6883,7 @@ class MLXInferenceBackend:
         files = self._resume_files
         if files is None:
             files = self._resume_weight_files()
+        lora = getattr(self, "_runtime_lora", None)
         versions = [mx.__version__]
         for module in ("mlx_lm", "mlx_vlm"):
             versions.append(getattr(sys.modules.get(module), "__version__", None))
@@ -6874,7 +6901,8 @@ class MLXInferenceBackend:
             self._prefill_step,
             getattr(self, "_prefill_grid", None),
             self._resume_load_args,
-            (getattr(self, "_runtime_lora", None) or (None,))[0],
+            # The attached adapters and their files' identities.
+            (lora[0], lora[2]) if lora else None,
         )
 
     def _resume_stores(self):
@@ -7320,7 +7348,9 @@ class MLXInferenceBackend:
             ):
                 scope = (status or {}).get("scope")
                 if scope is not None:
-                    stack.enter_context(scope(self._model, True))
+                    # The Neural Engine runs the base MLP weights, which an attached adapter wraps.
+                    on = name != "ane_prefill_mlp" or not getattr(self, "_runtime_lora", None)
+                    stack.enter_context(scope(self._model, on))
                 elif zoo() is not None:
                     stack.enter_context(_mlx_optional_fusion(name, self._model, False))
             return stack.pop_all()
@@ -7791,6 +7821,7 @@ class MLXInferenceBackend:
             ):  # not a request, so no refusal to report
                 spec_reason = None
         self._speculative_draft = None
+        self._paused_draft = None
         # mlx-lm cannot batch a quantized cache; mlx-vlm, which also ships text architectures, can.
         batches_quantized_text = (
             kv_bits is not None
@@ -8404,7 +8435,10 @@ class MLXInferenceBackend:
     def _checkpoint_unchanged(self) -> bool:
         """Whether the held weights are still the files on disk, so they can serve another load."""
         try:
-            return bool(self._resume_files) and self._resume_files == self._resume_weight_files()
+            if not self._resume_files or self._resume_files != self._resume_weight_files():
+                return False
+            adapters, _, files = getattr(self, "_runtime_lora", None) or ((), None, ())
+            return _lora_adapter_files(adapters) == files
         except OSError:
             return False
 
@@ -8496,41 +8530,44 @@ class MLXInferenceBackend:
         entry.update(fields)
         return fields
 
-    def set_lora_adapter(self, adapter_path):
-        """Attach the LoRA adapter at ``adapter_path`` to the held base in place, replacing any
-        attached one, or detach it with None. A refused switch keeps the adapter it replaced."""
+    def set_lora_adapters(self, adapters):
+        """Attach the LoRA adapters ``[(folder, scale)]`` to the held base in place, replacing the
+        attached ones, or detach them with an empty list. A refused change keeps what it replaced."""
         from core.inference.mlx_lora_attach import (
             LoraAttachRefused,
-            attach_lora_adapter,
+            attach_lora_adapters,
             detach_lora_adapter,
+            wraps_embeddings,
         )
 
-        # Absolute, so status reports (and redacts) the folder that was attached.
-        adapter_path = adapter_path and os.path.abspath(os.path.expanduser(adapter_path))
+        # Absolute, so status reports (and redacts) the folders that were attached.
+        adapters = tuple(
+            (os.path.abspath(os.path.expanduser(path)), float(scale)) for path, scale in adapters
+        )
         entry = self.models.get(self.active_model_name)
         if entry is None or self._model is None:
             raise LoraAttachRefused("No MLX model is loaded.")
-        if adapter_path:
+        if adapters:
             if entry.get("is_lora"):
                 raise LoraAttachRefused(
                     "This model was loaded from a LoRA adapter. Load its base model to attach adapters."
                 )
             if self._distributed_world_size > 1:
                 raise LoraAttachRefused("A distributed MLX load cannot attach a LoRA adapter.")
-            offload = entry.get("mlx_offload") or {}
-            if any(part.get("applied") for part in offload.values() if isinstance(part, dict)):
+            if self._fast_verify["active"]:
+                # It repacks the base's weights into a layout an adapter cannot wrap.
                 raise LoraAttachRefused(
-                    "An offloaded MLX load cannot attach a LoRA adapter. Turn offload off and reload."
+                    "Fast Verify cannot serve a LoRA adapter. Turn Fast Verify off and reload."
                 )
-            # Both run the base's own weights in a layout or program an adapter cannot wrap.
-            for state, name in (
-                (self._fast_verify, "Fast Verify"),
-                (self._ane_prefill, "Neural Engine prefill"),
-            ):
-                if state["active"]:
-                    raise LoraAttachRefused(
-                        f"{name} cannot serve a LoRA adapter. Turn {name} off and reload."
-                    )
+
+        # The adapter files too, so saved prompt KV never outlives an overwritten adapter.
+        def adapter_files():
+            try:
+                return _lora_adapter_files(adapters)
+            except OSError as exc:
+                raise LoraAttachRefused(f"Could not read the adapter folder: {exc}") from exc
+
+        files = adapter_files()
         with self._generation_lock, self._changing_modules():
             attached, self._runtime_lora = self._runtime_lora, None
             if attached is not None:
@@ -8538,35 +8575,63 @@ class MLXInferenceBackend:
             room = self._prompt_cache_room
             self._clear_prompt_cache()
             self._prompt_cache_room = room
-            entry["mlx_lora_adapter"] = None
-            note = None
-            if adapter_path:
-                # The fused MoE projections are not LoRA bases.
-                self._model_fusion.close()
-                try:
-                    # Speculative verification reads the embedding table directly.
-                    wrapped, note = attach_lora_adapter(
-                        self._model,
-                        adapter_path,
-                        embeddings = self._speculative_draft is None,
-                    )
-                except BaseException:
-                    if attached is None:
-                        self._restore_moe_fusion()
-                    else:
-                        # Back to the adapter modules it replaced, without reading the folder again.
-                        detach_lora_adapter(self._model, removed)
-                        self._runtime_lora = attached
-                        entry["mlx_lora_adapter"] = attached[0]
-                    raise
-                self._runtime_lora = (adapter_path, wrapped)
-                entry["mlx_lora_adapter"] = adapter_path
-                logger.info("Attached LoRA adapter %s (%d modules)", adapter_path, len(wrapped))
-                if note:
-                    logger.warning(note)
-            elif attached is not None:
-                self._restore_moe_fusion()
-        return {"mlx_lora_adapter": entry["mlx_lora_adapter"], "mlx_lora_adapter_note": note}
+            notes = []
+            try:
+                if adapters:
+                    # The fused MoE projections are not LoRA bases.
+                    self._model_fusion.close()
+                    try:
+                        wrapped, notes = attach_lora_adapters(self._model, adapters)
+                        try:
+                            unchanged = adapter_files() == files
+                        except LoraAttachRefused:
+                            unchanged = False
+                        if not unchanged:
+                            detach_lora_adapter(self._model, wrapped)
+                            raise LoraAttachRefused(
+                                "An adapter file changed while it was read. Try again."
+                            )
+                    except BaseException:
+                        if attached is None:
+                            self._restore_moe_fusion()
+                        else:
+                            # Back to the adapter modules it replaced, without reading the folders again.
+                            detach_lora_adapter(self._model, removed)
+                            self._runtime_lora = attached
+                        raise
+                    self._runtime_lora = (adapters, wrapped, files)
+                    logger.info("Attached LoRA adapters %s (%d modules)", adapters, len(wrapped))
+                    for note in notes:
+                        logger.warning(note)
+                elif attached is not None:
+                    self._restore_moe_fusion()
+            finally:
+                self._report_lora_adapters(entry)
+                # Drafting reads the embedding table directly, so it waits while an adapter wraps it.
+                wrapped_now = (self._runtime_lora or ((), []))[1]
+                # Where a base-model request finds what to set aside, replaced tensors included.
+                self._model._studio_runtime_lora = wrapped_now
+                embeds = wraps_embeddings(wrapped_now)
+                draft = self._speculative_draft or self._paused_draft
+                self._speculative_draft, self._paused_draft = (
+                    (None, draft) if embeds else (draft, None)
+                )
+            if self._paused_draft is not None:
+                notes.append(
+                    "Speculative decoding is paused while an adapter trains the embeddings."
+                )
+            if adapters and self._ane_prefill["active"]:
+                notes.append("Neural Engine prefill is paused while an adapter is attached.")
+        entry["mlx_lora_adapter_note"] = " ".join(notes) or None
+        return {
+            key: entry[key]
+            for key in ("mlx_lora_adapters", "mlx_lora_adapter_scales", "mlx_lora_adapter_note")
+        }
+
+    def _report_lora_adapters(self, entry):
+        adapters = (self._runtime_lora or ((),))[0]
+        entry["mlx_lora_adapters"] = [path for path, _ in adapters]
+        entry["mlx_lora_adapter_scales"] = [scale for _, scale in adapters]
 
     @contextmanager
     def _changing_modules(self):
@@ -8577,8 +8642,10 @@ class MLXInferenceBackend:
             yield
         finally:
             if kept:
+                # As in _prefill_decision_scopes, an attached adapter keeps the Neural Engine off.
+                ane = self._ane_prefill["active"] and self._runtime_lora is None
                 self._inference_only = _mlx_serve_inference_only(
-                    self._model, self._int8_prefill["active"], self._ane_prefill["active"]
+                    self._model, self._int8_prefill["active"], ane
                 )
 
     def _restore_moe_fusion(self):
@@ -8745,6 +8812,7 @@ class MLXInferenceBackend:
         if model_name in self.models:
             del self.models[model_name]
         self._speculative_draft = None
+        self._paused_draft = None
         self._prefill_step = None
         self._prefill_grid = None
         self._prefill_batch = None

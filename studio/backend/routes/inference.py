@@ -10194,7 +10194,9 @@ def _llama_runtime_fields(llama_backend: LlamaCppBackend) -> dict:
         mlx_fast_verify_requested = None,
         mlx_fast_verify_reason = None,
         mlx_offload = None,
-        mlx_lora_adapter = None,
+        mlx_lora_adapters = None,
+        mlx_lora_adapter_scales = None,
+        mlx_lora_adapter_note = None,
         mlx_context_budget = None,
         spec_draft_model = None,
         chat_template_override_reason = None,
@@ -18637,6 +18639,11 @@ def _host_paths_for_caller(payload: dict) -> dict:
     return redact_host_paths(payload, via_api_key = via_api_key_context())
 
 
+def _mlx_lora_adapter_fields(info: dict) -> dict:
+    keys = ("mlx_lora_adapters", "mlx_lora_adapter_scales", "mlx_lora_adapter_note")
+    return {key: info.get(key) for key in keys}
+
+
 def _mlx_offload_warning(info: dict) -> Optional[str]:
     """What an MLX load tells the user when its automatic offload put weights on disk."""
     offload = info.get("mlx_offload") or {}
@@ -21149,7 +21156,17 @@ def _mlx_runtime_settings_match(backend, request) -> bool:
         and entry.get("speculative_type", "auto") == mlx_spec_mode(request.speculative_type)
         and entry.get("spec_draft_model") == (getattr(request, "spec_draft_model", None) or None)
         and entry.get("spec_draft_n_max") == _positive_int_or_none(request.spec_draft_n_max)
+        and _mlx_lora_adapters_match(entry, request)
     )
+
+
+def _mlx_lora_adapters_match(entry, request) -> bool:
+    """Unset keeps what is attached; the adapter route changes it without a reload."""
+    if request.mlx_lora_adapters is None:
+        return True
+    attached = (entry.get("mlx_lora_adapters") or [], entry.get("mlx_lora_adapter_scales") or [])
+    asked = [os.path.abspath(os.path.expanduser(path)) for path in request.mlx_lora_adapters]
+    return attached == (asked, request.mlx_lora_adapter_scales)
 
 
 def _inherit_resident_load_in_4bit(backend, request, model_identifier: str) -> None:
@@ -21695,6 +21712,8 @@ async def load_model_gated(
     """
     if is_decision_api_model(request.model_path):
         raise HTTPException(status_code = 400, detail = _NOT_A_CHAT_MODEL)
+    # Before a slot is chosen or anything torn down.
+    _require_lora_adapter_owner(request)
     # A sidecar install that has reserved the swap must not lose to a load that
     # then gets unloaded by the pre-swap teardown. Rechecked under the gate: an
     # install can reserve while this request queues on the gate, so the pre-gate
@@ -21738,6 +21757,15 @@ async def load_model_gated(
         _cancel_for_shutdown(attempt)
     try:
         _raise_if_sidecar_swap_in_progress()
+        # Reads the disk, so after the load can be cancelled; before a slot is chosen or torn down.
+        if request.mlx_lora_adapters:
+            from core.inference.mlx_lora_attach import LoraAttachRefused, refuse_duplicate_folders
+            try:
+                await asyncio.to_thread(refuse_duplicate_folders, request.mlx_lora_adapters)
+            except LoraAttachRefused as exc:
+                raise HTTPException(status_code = 400, detail = str(exc)) from exc
+            # A Stop during that read unloads nothing.
+            _raise_if_load_cancelled(attempt, impl_kwargs)
         # Hold the gate so idle auto-unload can't unload mid-load; auto-switch already holds it.
         async with nullcontext() if swap_gates_held else model_load_gate():
             sink_token = eviction_sink.set(evicted_slots)
@@ -22638,8 +22666,19 @@ async def _run_gguf_load_attempt(
         return False
 
 
+def _require_lora_adapter_owner(request) -> None:
+    """LoRA adapter folders are local paths, which only the owner attaches, as on the adapter route."""
+    # Unset keeps what the owner attached; any list, empty too, changes it.
+    if account_access.managed_account() and getattr(request, "mlx_lora_adapters", None) is not None:
+        raise HTTPException(
+            status_code = 403, detail = "Only the installation owner can attach LoRA adapters"
+        )
+
+
 async def _require_drafter_access(request) -> None:
-    """A named MLX drafter is a second model reference, so the caller needs access to it too."""
+    """A named MLX drafter is a second model reference, so the caller needs access to it too.
+    Also refuses a managed account's LoRA adapter list."""
+    _require_lora_adapter_owner(request)
     drafter = getattr(request, "spec_draft_model", None)
     if account_access.managed_account() and isinstance(drafter, str) and drafter.strip():
         await asyncio.to_thread(account_access.require_model_access, drafter.strip())
@@ -23491,9 +23530,7 @@ async def _load_model_impl(
                     mlx_fast_verify_requested = _model_info.get("mlx_fast_verify_requested"),
                     mlx_fast_verify_reason = _model_info.get("mlx_fast_verify_reason"),
                     mlx_offload = _model_info.get("mlx_offload"),
-                    **_host_paths_for_caller(
-                        {"mlx_lora_adapter": _model_info.get("mlx_lora_adapter")}
-                    ),
+                    **_host_paths_for_caller(_mlx_lora_adapter_fields(_model_info)),
                     memory_warning = _mlx_offload_warning(_model_info),
                     # Requested, as /status reports it: a null override would read
                     # as "using the default".
@@ -24199,6 +24236,17 @@ async def _load_model_impl(
                 mlx_ane_prefill = request.mlx_ane_prefill,
                 mlx_fast_verify = request.mlx_fast_verify,
                 mlx_offload = (request.mlx_ple_offload, request.mlx_expert_offload),
+                mlx_lora_adapters = None
+                if request.mlx_lora_adapters is None
+                else list(
+                    zip(
+                        (
+                            os.path.abspath(os.path.expanduser(path))
+                            for path in request.mlx_lora_adapters
+                        ),
+                        request.mlx_lora_adapter_scales or [],
+                    )
+                ),
                 speculative_type = request.speculative_type,
                 spec_draft_n_max = request.spec_draft_n_max,
                 spec_draft_model = request.spec_draft_model,
@@ -24406,7 +24454,7 @@ async def _load_model_impl(
             mlx_fast_verify_requested = _model_info.get("mlx_fast_verify_requested"),
             mlx_fast_verify_reason = _model_info.get("mlx_fast_verify_reason"),
             mlx_offload = _model_info.get("mlx_offload"),
-            **_host_paths_for_caller({"mlx_lora_adapter": _model_info.get("mlx_lora_adapter")}),
+            **_host_paths_for_caller(_mlx_lora_adapter_fields(_model_info)),
             memory_warning = _mlx_offload_warning(_model_info),
             # Requested, as /status reports it: a null override would read as
             # "using the default".
@@ -25972,7 +26020,7 @@ async def set_mlx_lora_adapter(
     from core.inference.llama_keepwarm import model_load_gate
     from core.inference.orchestrator import LoraAdapterUnavailable
 
-    adapter_path = (request.adapter_path or "").strip() or None
+    adapters = list(zip(request.adapters, request.scales))
     # A kept model has its own worker; this routes get_inference_backend to it.
     await _route_to_extra_slot(request.model_path, touch = False)
     backend = await asyncio.to_thread(get_inference_backend)
@@ -25981,8 +26029,8 @@ async def set_mlx_lora_adapter(
         # wait. An unload mid-attach only fails it, as the worker is gone.
         async with model_load_gate():
             fields = await asyncio.to_thread(
-                lambda: backend.set_mlx_lora_adapter(
-                    _resident_mlx_name(backend, request.model_path), adapter_path
+                lambda: backend.set_mlx_lora_adapters(
+                    _resident_mlx_name(backend, request.model_path), adapters
                 )
             )
     except LoraAdapterUnavailable as exc:
@@ -27484,7 +27532,7 @@ async def _slot_status(current_subject: str):
             mlx_fast_verify_requested = model_info.get("mlx_fast_verify_requested"),
             mlx_fast_verify_reason = model_info.get("mlx_fast_verify_reason"),
             mlx_offload = model_info.get("mlx_offload"),
-            mlx_lora_adapter = model_info.get("mlx_lora_adapter"),
+            **_mlx_lora_adapter_fields(model_info),
             memory_warning = _mlx_offload_warning(model_info),
             chat_template_override = model_info.get("chat_template_override_requested"),
             chat_template_override_reason = model_info.get("chat_template_override_reason"),

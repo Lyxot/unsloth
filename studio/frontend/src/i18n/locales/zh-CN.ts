@@ -8577,6 +8577,8 @@ export const zhCN = {
       addAdapter: "添加适配器",
       attachedAria: "已附加的 LoRA 适配器",
       detachAria: "移除 {name}",
+      scaleAria: "{name} 的缩放比例",
+      mlxHint: "在此基础模型上训练的 LoRA 适配器文件夹（Unsloth MLX 或 PEFT）。无需重新加载即可附加到已加载的模型，每个适配器按其数值缩放，模型重新加载后仍保持附加。",
     },
     extraArgs: {
       label: "额外参数",

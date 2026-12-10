@@ -9241,6 +9241,8 @@ export const es419 = {
       addAdapter: "Agregar adaptador",
       attachedAria: "Adaptadores LoRA adjuntos",
       detachAria: "Quitar {name}",
+      scaleAria: "Escala de {name}",
+      mlxHint: "Carpetas de adaptadores LoRA (Unsloth MLX o PEFT) entrenados con este modelo base. Se acoplan al modelo cargado sin recargarlo, cada uno escalado por su número, y siguen acoplados cuando el modelo se vuelve a cargar.",
     },
     extraArgs: {
       label: "Argumentos adicionales",

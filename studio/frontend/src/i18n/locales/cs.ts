@@ -9159,6 +9159,8 @@ export const cs = {
       addAdapter: "Přidat adaptér",
       attachedAria: "Připojené adaptéry LoRA",
       detachAria: "Odpojit {name}",
+      scaleAria: "Měřítko adaptéru {name}",
+      mlxHint: "Složky adaptérů LoRA (Unsloth MLX nebo PEFT) natrénovaných na tomto základním modelu. Připojí se k načtenému modelu bez jeho opětovného načtení, každý se škáluje svým číslem a po opětovném načtení modelu zůstanou připojené.",
     },
     extraArgs: {
       label: "Další argumenty",

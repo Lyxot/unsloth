@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from core.inference.tool_budget import DEFAULT_MAX_TOOL_CALLS_PER_MESSAGE
 import base64
+import math
 import os
 import re
 import time
@@ -88,6 +89,18 @@ def resolve_inventory_handle(value: str) -> str:
     # Remembered for this request so the ANSWER carries the handle, not the path.
     note_resolved_handle(value, resolved)
     return resolved
+
+
+def _lora_adapters_and_scales(adapters, scales):
+    if not all(item.strip() for item in adapters):
+        raise ValueError("A LoRA adapter path is blank.")
+    adapters = [resolve_inventory_handle(item.strip()) for item in adapters]
+    if len({os.path.abspath(os.path.expanduser(item)) for item in adapters}) != len(adapters):
+        raise ValueError("A LoRA adapter is listed twice; give it one scale instead.")
+    scales = [1.0] * len(adapters) if scales is None else list(scales)
+    if len(scales) != len(adapters) or not all(map(math.isfinite, scales)):
+        raise ValueError("Give one finite scale per LoRA adapter.")
+    return adapters, scales
 
 
 MlxOffload = Optional[Union[Literal["auto", "off"], float]]
@@ -217,6 +230,14 @@ class LoadRequest(BaseModel):
     _resolve_the_handle = field_validator("model_path")(resolve_inventory_handle)
     _strip_named_quant = model_validator(mode = "after")(strip_named_quant)
 
+    @model_validator(mode = "after")
+    def _resolve_the_lora_adapters(self):
+        if self.mlx_lora_adapters is not None:
+            self.mlx_lora_adapters, self.mlx_lora_adapter_scales = _lora_adapters_and_scales(
+                self.mlx_lora_adapters, self.mlx_lora_adapter_scales
+            )
+        return self
+
     @field_validator("engram_precision", mode = "before")
     @classmethod
     def normalize_blank_engram_precision(cls, value):
@@ -295,6 +316,14 @@ class LoadRequest(BaseModel):
             "Applied only when the load attaches a drafter and the model supports it; the status "
             "reports the reason otherwise. Decided at load: changing it reloads the model."
         ),
+    )
+    mlx_lora_adapters: Optional[list[str]] = Field(
+        None,
+        description = "MLX only: folders of Unsloth MLX or PEFT LoRA adapters to attach once the "
+        "model loads, as the LoRA adapter route does. Null keeps a resident model's adapters",
+    )
+    mlx_lora_adapter_scales: Optional[list[float]] = Field(
+        None, description = "MLX only: each adapter's output scale, 1.0 when omitted"
     )
     mlx_ple_offload: MlxOffload = Field(
         None,
@@ -1440,19 +1469,33 @@ class MlxDraftersRequest(BaseModel):
 
 
 class MlxLoraAdapterRequest(BaseModel):
+    model_config = ConfigDict(extra = "forbid")
     model_path: str = Field(..., description = "The loaded MLX base model")
-    _resolve_the_handle = field_validator("model_path", "adapter_path")(resolve_inventory_handle)
-    adapter_path: Optional[str] = Field(
-        None,
-        description = "Folder of an Unsloth MLX or PEFT LoRA adapter to attach in place, replacing "
-        "any attached one; None detaches",
+    _resolve_the_handle = field_validator("model_path")(resolve_inventory_handle)
+    adapters: list[str] = Field(
+        default_factory = list,
+        description = "Folders of Unsloth MLX or PEFT LoRA adapters to attach in place, replacing "
+        "the attached ones; empty detaches",
     )
+    scales: Optional[list[float]] = Field(
+        None,
+        description = "Each adapter's output scale, 1.0 when omitted (llama.cpp's --lora-scaled)",
+    )
+
+    @model_validator(mode = "after")
+    def _resolve_the_adapters(self):
+        self.adapters, self.scales = _lora_adapters_and_scales(self.adapters, self.scales)
+        return self
 
 
 class MlxLoraAdapterResponse(BaseModel):
-    mlx_lora_adapter: Optional[str] = Field(None, description = "The adapter now attached")
+    mlx_lora_adapters: list[str] = Field(
+        default_factory = list, description = "The adapters now attached"
+    )
+    mlx_lora_adapter_scales: list[float] = Field(default_factory = list, description = "Their scales")
     mlx_lora_adapter_note: Optional[str] = Field(
-        None, description = "Why replies can differ from loading the adapter as a model"
+        None,
+        description = "Why replies can differ from loading the adapter as a model, or what is paused",
     )
 
 
@@ -2216,8 +2259,14 @@ class _InferenceRuntimeFields(BaseModel):
         description = "Why requested Fast Verify is not active: no_drafter, unsupported_zoo, or unsloth_zoo's reason",
     )
     mlx_offload: Optional[MlxOffloadStatus] = Field(None, description = "MLX: weights read from disk")
-    mlx_lora_adapter: Optional[str] = Field(
-        None, description = "MLX: the LoRA adapter folder attached in place to the loaded base"
+    mlx_lora_adapters: Optional[list[str]] = Field(
+        None, description = "MLX: the LoRA adapter folders attached in place to the loaded base"
+    )
+    mlx_lora_adapter_scales: Optional[list[float]] = Field(
+        None, description = "MLX: the attached adapters' scales"
+    )
+    mlx_lora_adapter_note: Optional[str] = Field(
+        None, description = "MLX: why the load's adapters were not attached, or what they pause"
     )
     chat_template: Optional[str] = Field(
         None,

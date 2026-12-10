@@ -14,6 +14,7 @@ import pytest
 from core.inference import mlx_inference, orchestrator, worker
 from core.inference.mlx_inference import MLXInferenceBackend
 from core.inference.runtime_context import runtime_context_length
+from routes import inference as routes_inference
 
 
 class _Session:
@@ -266,3 +267,74 @@ def test_any_other_change_spawns_fresh(change):
 def test_only_a_single_mlx_worker_narrows(settings):
     backend, config, sent = _held(**settings)
     assert backend._retune_in_place(config, "org/m", 1) is False and sent == []
+
+
+def test_a_reload_keeps_the_attached_lora_adapters_unless_the_load_names_others(monkeypatch):
+    monkeypatch.setattr(orchestrator, "_last_lora_adapters", {})
+    for adapters, retunes in ((None, True), ([["/a", 1.0]], True), ([], False)):
+        backend, config, _ = _held(model_name = "org/m", gguf_variant = "4bit")
+        backend._worker_load_settings[1]["mlx_lora_adapters"] = [["/a", 1.0]]
+        config["mlx_lora_adapters"] = adapters
+        assert backend._retune_in_place(config, "org/m", 1) is retunes
+    snapshot = "/hf/hub/models--org--m/snapshots/abc"
+    for change, kept in (
+        ({}, [["/a", 1.0]]),
+        ({"model_name": snapshot}, [["/a", 1.0]]),
+        ({"gguf_variant": "8bit"}, None),
+        ({"model_name": "org/n"}, None),
+    ):
+        backend, config, _ = _held(model_name = "org/m", gguf_variant = "4bit")
+        backend._worker_load_settings[1]["mlx_lora_adapters"] = [["/a", 1.0]]
+        config.update(change, mlx_lora_adapters = None)
+        backend._keep_held_lora_adapters(config)
+        assert config["mlx_lora_adapters"] == kept
+    gated = inspect.getsource(routes_inference.load_model_gated)
+    slot = gated.index("await _select_load_slot(request)")
+    owner = gated.index("_require_lora_adapter_owner(request)")
+    duplicates = gated.index("refuse_duplicate_folders, request.mlx_lora_adapters")
+    cancelled = gated.index("_raise_if_load_cancelled(attempt, impl_kwargs)", duplicates)
+    order = [owner, gated.index("_pending_load_attempts[attempt.token] = attempt"), duplicates]
+    assert order + [cancelled, slot] == sorted(order + [cancelled, slot])
+
+
+def test_a_worker_replacing_reload_spawns_with_the_adapters_the_load_attached(monkeypatch):
+    from unittest.mock import patch
+    from utils.account_context import AccountContext, run_as
+
+    monkeypatch.setattr(orchestrator, "_last_lora_adapters", {})
+
+    with patch("core.inference.orchestrator.threading.Thread"):
+        backend = orchestrator.InferenceOrchestrator()
+    info = {"mlx_lora_adapters": ["/a"], "mlx_lora_adapter_scales": [0.5]}
+    reply = {"success": True, "model_info": info}
+    spawned = []
+    monkeypatch.setattr(orchestrator, "prepare_gpu_selection", lambda *a, **k: (None, {}))
+    monkeypatch.setattr("utils.transformers_version.needs_transformers_5", lambda *a, **k: False)
+    monkeypatch.setattr(backend, "_ensure_subprocess_alive", lambda: False)
+    spawn = lambda config, *a, **k: spawned.append(config)
+    monkeypatch.setattr(backend, "_spawn_subprocess", spawn)
+    monkeypatch.setattr(backend, "_wait_response", lambda *a, **k: reply)
+    config = SimpleNamespace(identifier = "org/m", gguf_variant = None)
+    assert backend.load_model(config = config, mlx_lora_adapters = [("/a", 0.5)])
+    assert backend.load_model(config = config, mlx_kv_quant = "q8")
+    assert spawned[-1]["mlx_lora_adapters"] == [["/a", 0.5]]
+
+    # Whatever evicts the worker, the owner's next load has what was last attached, and only theirs.
+    def reloaded(
+        attached,
+        named = None,
+        **config,
+    ):
+        backend._worker_load_settings = (object(), backend._worker_load_settings[1])
+        info.update(mlx_lora_adapters = attached, mlx_lora_adapter_scales = [0.5] * len(attached))
+        config = SimpleNamespace(**{"identifier": "org/m", "gguf_variant": None, **config})
+        assert backend.load_model(config = config, mlx_lora_adapters = named)
+        return spawned[-1]["mlx_lora_adapters"]
+
+    assert run_as(AccountContext("member", "member"), reloaded, []) is None
+    info.update(mlx_lora_adapters = ["/a"], mlx_lora_adapter_scales = [0.5])
+    assert backend.load_model(config = config, mlx_kv_quant = "q4")  # over the member's bare base
+    assert spawned[-1]["mlx_lora_adapters"] == [["/a", 0.5]]
+    assert reloaded([], gguf_variant = "8bit") is reloaded([], identifier = "org/n") is None
+    assert reloaded(["/a"]) == [["/a", 0.5]]
+    assert reloaded([], named = []) == [] and reloaded([]) is None

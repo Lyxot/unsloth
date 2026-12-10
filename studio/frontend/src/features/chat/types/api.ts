@@ -96,6 +96,9 @@ export interface LoadModelRequest {
   mlx_ane_prefill?: boolean;
   mlx_fast_verify?: boolean;
   mlx_preserve_dtype?: boolean;
+  /** MLX only: LoRA adapter folders to attach after loading, and their scales; omitted keeps a resident's. */
+  mlx_lora_adapters?: string[];
+  mlx_lora_adapter_scales?: number[];
   /** MLX only: share of the PLE tables / routed experts read from disk, "off", or null for Auto. */
   mlx_ple_offload?: "off" | number | null;
   mlx_expert_offload?: "off" | number | null;
@@ -314,7 +317,9 @@ export interface LoadModelResponse {
   mlx_preserve_dtype?: boolean | null;
   mlx_fast_verify_reason?: string | null;
   mlx_offload?: MlxOffloadReport | null;
-  mlx_lora_adapter?: string | null;
+  mlx_lora_adapters?: string[] | null;
+  mlx_lora_adapter_scales?: number[] | null;
+  mlx_lora_adapter_note?: string | null;
   chat_template?: string | null;
   speculative_type?: string | null;
   spec_draft_n_max?: number | null;
@@ -489,7 +494,9 @@ export interface InferenceStatusResponse {
   mlx_preserve_dtype?: boolean | null;
   mlx_fast_verify_reason?: string | null;
   mlx_offload?: MlxOffloadReport | null;
-  mlx_lora_adapter?: string | null;
+  mlx_lora_adapters?: string[] | null;
+  mlx_lora_adapter_scales?: number[] | null;
+  mlx_lora_adapter_note?: string | null;
   chat_template_override?: string | null;
   speculative_type?: string | null;
   spec_draft_n_max?: number | null;

@@ -899,6 +899,13 @@ def _handle_load(backend, config: dict, resp_queue: Any) -> None:
                 if folder and escaping_weight_references(folder):
                     raise ValueError("This model's weight index names files outside its folder.")
             success = backend.load_model(**load_kwargs)
+            # The field is MLX's; another backend has no in-place adapters to attach.
+            if (
+                success
+                and config.get("mlx_lora_adapters")
+                and hasattr(backend, "set_lora_adapters")
+            ):
+                _reattach_lora_adapters(backend, config["mlx_lora_adapters"])
         finally:
             heartbeat_stop.set()
 
@@ -1003,6 +1010,9 @@ def _handle_load(backend, config: dict, resp_queue: Any) -> None:
                         "mlx_fast_verify_requested",
                         "mlx_fast_verify_reason",
                         "mlx_offload",
+                        "mlx_lora_adapters",
+                        "mlx_lora_adapter_scales",
+                        "mlx_lora_adapter_note",
                         "disable_vision",
                         "vision_disabled_by_user",
                         "reasoning_budget",
@@ -1098,14 +1108,29 @@ def _handle_retune(backend, cmd: dict, resp_queue: Any) -> None:
     _send_response(resp_queue, {"type": "retuned", "fields": fields})
 
 
+def _reattach_lora_adapters(backend, adapters) -> None:
+    """One adapter that no longer attaches leaves the base serving, and the load reports why."""
+    try:
+        backend.set_lora_adapters(adapters)
+    except (ValueError, OSError) as exc:
+        # A refusal or a missing folder; anything else (a GPU fault) fails the load.
+        logger.warning("Could not attach the LoRA adapters again: %s", exc)
+        entry = backend.models.get(backend.active_model_name)
+        if entry is not None:
+            entry["mlx_lora_adapter_note"] = (
+                f"The LoRA adapters were not attached: {str(exc) or type(exc).__name__}"
+            )
+
+
 def _handle_set_lora_adapter(backend, cmd: dict, resp_queue: Any) -> None:
     try:
-        fields = backend.set_lora_adapter(cmd.get("adapter_path"))
+        fields = backend.set_lora_adapters(cmd.get("adapters") or [])
         error, refused = None, False
     except Exception as exc:
-        logger.warning("Could not set the LoRA adapter: %s", exc)
+        logger.warning("Could not set the LoRA adapters: %s", exc)
         entry = backend.models.get(backend.active_model_name) or {}
-        fields = {"mlx_lora_adapter": entry.get("mlx_lora_adapter")}
+        keys = ("mlx_lora_adapters", "mlx_lora_adapter_scales", "mlx_lora_adapter_note")
+        fields = {key: entry.get(key) for key in keys}
         error, refused = str(exc) or type(exc).__name__, isinstance(exc, ValueError)
     _send_response(
         resp_queue,

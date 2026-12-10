@@ -8640,6 +8640,8 @@ export const ja = {
       addAdapter: "アダプターを追加",
       attachedAria: "追加済みの LoRA アダプター",
       detachAria: "{name} を外す",
+      scaleAria: "{name} のスケール",
+      mlxHint: "このベースモデルで学習した LoRA アダプターのフォルダー (Unsloth MLX または PEFT) です。読み込み済みのモデルに再読み込みなしで適用され、それぞれの数値で強さが決まり、モデルを再読み込みしても適用されたままです。",
     },
     extraArgs: {
       label: "追加の引数",

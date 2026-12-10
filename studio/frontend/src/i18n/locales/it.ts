@@ -8824,6 +8824,8 @@ export const it = {
       addAdapter: "Aggiungi adattatore",
       attachedAria: "Adattatori LoRA collegati",
       detachAria: "Scollega {name}",
+      scaleAria: "Scala di {name}",
+      mlxHint: "Cartelle di adattatori LoRA (Unsloth MLX o PEFT) addestrati su questo modello base. Si collegano al modello caricato senza ricaricarlo, ciascuno scalato dal proprio numero, e restano collegati quando il modello viene ricaricato.",
     },
     extraArgs: {
       label: "Argomenti aggiuntivi",

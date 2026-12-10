@@ -5426,6 +5426,9 @@ export function ChatPage({
       activeNativePathToken: nativePathToken,
       activeNativePathExpiresAtMs: nativePathExpiresAtMs,
       lastOpenRouterChosenModel: null,
+      // The other model's: the refresh below reads this one's.
+      loadedMlxLoraAdapters: [],
+      loadedMlxLoraAdapterScales: [],
     });
     if (modelId && !isExternalModelId(modelId)) {
       store.setCheckpoint(modelId, ggufVariant);

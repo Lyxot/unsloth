@@ -8793,6 +8793,8 @@ export const en = {
       addAdapter: "Add adapter",
       attachedAria: "Attached LoRA adapters",
       detachAria: "Detach {name}",
+      scaleAria: "Scale of {name}",
+      mlxHint: "LoRA adapter folders (Unsloth MLX or PEFT) trained on this base model. They attach to the loaded model without reloading it, each scaled by its number, and stay attached when the model reloads.",
     },
     extraArgs: {
       label: "Extra Arguments",

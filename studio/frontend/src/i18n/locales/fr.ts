@@ -8848,6 +8848,8 @@ export const fr = {
       addAdapter: "Ajouter un adaptateur",
       attachedAria: "Adaptateurs LoRA associés",
       detachAria: "Dissocier {name}",
+      scaleAria: "Échelle de {name}",
+      mlxHint: "Dossiers d'adaptateurs LoRA (Unsloth MLX ou PEFT) entraînés sur ce modèle de base. Ils s'associent au modèle chargé sans le recharger, chacun pondéré par son nombre, et restent associés quand le modèle est rechargé.",
     },
     extraArgs: {
       label: "Arguments supplémentaires",

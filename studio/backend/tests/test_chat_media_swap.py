@@ -983,6 +983,7 @@ def test_transformers_recipe_drops_one_shot_admission_checks(monkeypatch):
     monkeypatch.setattr(inference, "_peek_inference_backend", lambda: backend)
     monkeypatch.setattr(swap, "_transformers_load", None)
     request = LoadRequest(model_path = "text", expected_resident = ("old", None), require_idle = True)
+    request.mlx_lora_adapters, request.mlx_lora_adapter_scales = ["/a"], [1.0]
     response = LoadResponse(status = "loaded", model = "text", display_name = "Text", inference = {})
 
     swap.remember_transformers_load(request, response, True)
@@ -990,6 +991,7 @@ def test_transformers_recipe_drops_one_shot_admission_checks(monkeypatch):
     launch = swap._transformers_load.launch
     assert launch.expected_resident is None
     assert launch.require_idle is False
+    assert launch.mlx_lora_adapters is None and launch.mlx_lora_adapter_scales is None
     assert launch.model_path == "text"
 
 

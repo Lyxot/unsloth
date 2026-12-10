@@ -296,6 +296,7 @@ test("the chat page scopes the model before any effect and restores without load
   );
   assert.doesNotMatch(restore, /selectModel|stageOrLoad/);
   assert.match(restore, /void refresh\(\{[^}]*previous \}\)/);
+  assert.match(restore, /loadedMlxLoraAdapters: \[\],\s*loadedMlxLoraAdapterScales: \[\],/);
   assert.match(
     readText("../src/features/chat/hooks/use-chat-model-runtime.ts"),
     /\(wasResident \|\| options\?\.previous \|\| isSpeechOnlyStatus\(statusRes\)\) &&\s*selectedCheckpoint/,

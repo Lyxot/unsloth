@@ -8727,6 +8727,8 @@ export const ar = {
       addAdapter: "إضافة محوّل",
       attachedAria: "محوّلات LoRA المرفقة",
       detachAria: "فصل {name}",
+      scaleAria: "مقياس {name}",
+      mlxHint: "مجلدات محوّلات LoRA (Unsloth MLX أو PEFT) المدرَّبة على هذا النموذج الأساسي. تُرفَق بالنموذج المحمَّل دون إعادة تحميله، ويُضبط تأثير كلٍّ منها برقمه، وتبقى مرفقة عند إعادة تحميل النموذج.",
     },
     extraArgs: {
       label: "وسائط إضافية",

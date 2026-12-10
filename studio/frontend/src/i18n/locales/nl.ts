@@ -9214,6 +9214,8 @@ export const nl = {
       addAdapter: "Adapter toevoegen",
       attachedAria: "Gekoppelde LoRA-adapters",
       detachAria: "{name} ontkoppelen",
+      scaleAria: "Schaal van {name}",
+      mlxHint: "Mappen met LoRA-adapters (Unsloth MLX of PEFT) die op dit basismodel zijn getraind. Ze worden aan het geladen model gekoppeld zonder het opnieuw te laden, elk geschaald met zijn getal, en blijven gekoppeld wanneer het model opnieuw wordt geladen.",
     },
     extraArgs: {
       label: "Extra argumenten",

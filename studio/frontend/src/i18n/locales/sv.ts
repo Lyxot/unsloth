@@ -8986,6 +8986,8 @@ export const sv = {
       addAdapter: "Lägg till adapter",
       attachedAria: "Kopplade LoRA-adaptrar",
       detachAria: "Koppla från {name}",
+      scaleAria: "Skala för {name}",
+      mlxHint: "Mappar med LoRA-adaptrar (Unsloth MLX eller PEFT) tränade på den här basmodellen. De kopplas till den laddade modellen utan att den laddas om, var och en skalad med sitt tal, och förblir kopplade när modellen laddas om.",
     },
     extraArgs: {
       label: "Extra argument",

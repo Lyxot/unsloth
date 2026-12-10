@@ -8778,6 +8778,8 @@ export const ptBR = {
       addAdapter: "Adicionar adaptador",
       attachedAria: "Adaptadores LoRA anexados",
       detachAria: "Desanexar {name}",
+      scaleAria: "Escala de {name}",
+      mlxHint: "Pastas de adaptadores LoRA (Unsloth MLX ou PEFT) treinados neste modelo base. Eles são anexados ao modelo carregado sem recarregá-lo, cada um escalado pelo seu número, e continuam anexados quando o modelo é recarregado.",
     },
     extraArgs: {
       label: "Argumentos extras",

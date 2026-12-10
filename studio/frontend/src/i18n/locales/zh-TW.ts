@@ -8751,6 +8751,8 @@ export const zhTW = {
       addAdapter: "新增轉接器",
       attachedAria: "已附加的 LoRA 轉接器",
       detachAria: "移除 {name}",
+      scaleAria: "{name} 的縮放比例",
+      mlxHint: "以此基礎模型訓練的 LoRA 轉接器資料夾（Unsloth MLX 或 PEFT）。無需重新載入即可附加到已載入的模型，每個轉接器依其數值縮放，模型重新載入後仍保持附加。",
     },
     extraArgs: {
       label: "額外引數",

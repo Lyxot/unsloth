@@ -218,6 +218,9 @@ def remember_transformers_load(request, response, user_initiated: bool) -> None:
                 # One-shot admission checks: a replay targets the slot the swap emptied.
                 "expected_resident": None,
                 "require_idle": False,
+                # They change in place after this load: the reload takes the ones last attached.
+                "mlx_lora_adapters": None,
+                "mlx_lora_adapter_scales": None,
             }
         ),
         extra = {

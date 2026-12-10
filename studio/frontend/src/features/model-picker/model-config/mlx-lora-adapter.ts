@@ -11,6 +11,18 @@ function repoTail(id: string): string {
   return (id.split(/[\\/]/).filter(Boolean).at(-1) ?? id).toLowerCase();
 }
 
+export interface MlxLoraAdapter {
+  path: string;
+  scale: number;
+}
+
+export function mlxLoraAdapterList(
+  paths: readonly string[] | null | undefined,
+  scales: readonly number[] | null | undefined,
+): MlxLoraAdapter[] {
+  return (paths ?? []).map((path, i) => ({ path, scale: scales?.[i] ?? 1 }));
+}
+
 export function mlxLoraAdapterLabel(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }

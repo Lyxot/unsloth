@@ -228,6 +228,8 @@ import {
   loadedContextFields,
 } from "@/features/model-picker/model-config/per-model-config";
 import { fixedLayerContextPin } from "@/features/model-picker/model-config/estimate-context";
+import { mlxLoraAdapterChangeSettled } from "@/features/model-picker/api/mlx-lora-adapter";
+import { isAccountOwner } from "@/features/auth";
 import {
   applyPerModelConfigToRuntime,
   currentRuntimePerModelConfig,
@@ -1917,6 +1919,8 @@ export function useChatModelRuntime() {
       }
       // Re-check the tracked picker for a load that was already starting when this lifecycle lease was acquired.
       try {
+        // The adapter controls lock while a load runs; one change may still be committing.
+        await mlxLoraAdapterChangeSettled();
         // A newer pick supersedes this preflight even without the lease.
         if (rivalLoadStarted() || modelSelectionIntentEpoch !== loadIntentId) {
           releasePreflightLifecycleLease();
@@ -2527,6 +2531,16 @@ export function useChatModelRuntime() {
               mlx_ane_prefill: loadMlxAnePrefill,
               mlx_fast_verify: loadMlxFastVerify,
               mlx_preserve_dtype: loadMlxPreserveDtype,
+              // A reload of the same model keeps the adapters attached to it.
+              ...(targetIsMlx &&
+              isAccountOwner() &&
+              currentCheckpoint === modelId &&
+              (stateBeforeUnload.activeGgufVariant ?? null) === (ggufVariant ?? null)
+                ? {
+                    mlx_lora_adapters: stateBeforeUnload.loadedMlxLoraAdapters,
+                    mlx_lora_adapter_scales: stateBeforeUnload.loadedMlxLoraAdapterScales,
+                  }
+                : {}),
               mlx_ple_offload: loadMlxPleOffload,
               mlx_expert_offload: loadMlxExpertOffload,
               speculative_type: loadSpeculativeType,
@@ -2794,6 +2808,9 @@ export function useChatModelRuntime() {
             const evictedSlots = evictedSlotsFrom(loadResponse);
             toastEvicted(evictedSlots);
             resyncEvicted(evictedSlots, "chat");
+            if (loadResponse.mlx_lora_adapter_note) {
+              toast.warning(loadResponse.mlx_lora_adapter_note);
+            }
 
             if (abortCtrl.signal.aborted) throw new Error("Cancelled");
 
@@ -2999,8 +3016,9 @@ export function useChatModelRuntime() {
               nBatch: committedNBatch,
               loadedNBatch: committedNBatch,
               ...committedServerTuning,
-              // Omitted fields inherit the resident's list; an explicit [] stays empty, not null.
-              loadedMlxLoraAdapter: loadResponse.mlx_lora_adapter ?? null,
+              // What the loaded model has attached; a response without the fields means none.
+              loadedMlxLoraAdapters: loadResponse.mlx_lora_adapters ?? [],
+              loadedMlxLoraAdapterScales: loadResponse.mlx_lora_adapter_scales ?? [],
               loadedLlamaExtraArgs:
                 loadResponse.requested_llama_extra_args !== undefined
                   ? (loadResponse.requested_llama_extra_args ?? [])
@@ -3141,6 +3159,13 @@ export function useChatModelRuntime() {
                   mlx_preserve_dtype: rollbackState.loadedMlxPreserveDtype,
                   mlx_ple_offload: rollbackState.loadedMlxPleOffloadRequested,
                   mlx_expert_offload: rollbackState.loadedMlxExpertOffloadRequested,
+                  // Only the owner attaches adapters; unset keeps what is attached.
+                  ...(isAccountOwner()
+                    ? {
+                        mlx_lora_adapters: rollbackState.loadedMlxLoraAdapters,
+                        mlx_lora_adapter_scales: rollbackState.loadedMlxLoraAdapterScales,
+                      }
+                    : {}),
                   ...npuLoadFields(rollbackState),
                   speculative_type:
                     rollbackState.loadedSpeculativeType,

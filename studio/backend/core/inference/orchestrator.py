@@ -291,6 +291,9 @@ _MLX_RUNTIME_MIRROR_FIELDS = (
     "mlx_fast_verify_requested",
     "mlx_fast_verify_reason",
     "mlx_offload",
+    "mlx_lora_adapters",
+    "mlx_lora_adapter_scales",
+    "mlx_lora_adapter_note",
     "disable_vision",
     "vision_disabled_by_user",
     "reasoning_budget",
@@ -521,6 +524,31 @@ def _load_settings(sub_config: dict) -> dict:
         for key, value in sub_config.items()
         if key not in ("max_seq_length", "gpu_selection", "disable_xet")
     }
+
+
+def lora_checkpoint_identity(name) -> str:
+    """A local folder is the one it resolves to, however named; a cache snapshot folder reads as its
+    repo id, and a folder inside one (an MLX precision folder) is itself."""
+    from core.inference.model_ids import hf_cache_repo_id
+    from utils.paths.path_utils import is_local_path
+
+    path, local = str(name or ""), is_local_path(str(name or ""))
+    if local:
+        path = os.path.realpath(os.path.expanduser(path))
+    parts = path.replace("\\", "/").rstrip("/").split("/")
+    snapshot = len(parts) >= 3 and parts[-3].startswith("models--") and parts[-2] == "snapshots"
+    repo = hf_cache_repo_id("/".join(parts)) if snapshot else None
+    # A Hub id is case-insensitive; a local folder may differ from another only in case.
+    return (repo or path).lower() if repo or not local else path
+
+
+def same_lora_variant(held, asked) -> bool:
+    return (held or "").strip() == (asked or "").strip()
+
+
+# The owner's, by (checkpoint identity, variant), outliving the worker: whatever evicts a chat model
+# (an image render, another model) reloads it from settings that do not know of in-place adapters.
+_last_lora_adapters: dict[tuple[str, str], list] = {}
 
 
 class InferenceOrchestrator:
@@ -2336,6 +2364,7 @@ class InferenceOrchestrator:
         mlx_ane_prefill: bool = False,
         mlx_fast_verify: bool = False,
         mlx_offload: tuple = (None, None),
+        mlx_lora_adapters: Optional[list] = None,
         speculative_type: Optional[str] = None,
         spec_draft_n_max: Optional[int] = None,
         spec_draft_model: Optional[str] = None,
@@ -2421,6 +2450,10 @@ class InferenceOrchestrator:
                 "mlx_ane_prefill": bool(mlx_ane_prefill),
                 "mlx_fast_verify": bool(mlx_fast_verify),
                 "mlx_offload": tuple(mlx_offload),
+                # None keeps what the worker holding this model has attached.
+                "mlx_lora_adapters": None
+                if mlx_lora_adapters is None
+                else [list(adapter) for adapter in mlx_lora_adapters],
                 "speculative_type": speculative_type,
                 "spec_draft_n_max": spec_draft_n_max,
                 "spec_draft_model": spec_draft_model,
@@ -2673,6 +2706,8 @@ class InferenceOrchestrator:
                             model_info, model_name
                         )
                         self._worker_load_settings = (self._proc, _load_settings(sub_config))
+                        self._held_checkpoint = lora_checkpoint_identity(model_name)
+                        self._hold_lora_adapters(self._proc, model_info)
                         self.models[self.active_model_name]["parallel_slots"] = parallel_slots
                         # Who may share an adapter must also be allowed its base, which is what answers.
                         self.models[self.active_model_name]["base_model"] = (
@@ -2755,7 +2790,9 @@ class InferenceOrchestrator:
         cancel_event = None,
     ) -> bool:
         """Whether the idle MLX worker holding this load took the change in place: a smaller
-        context and the settings in _RETUNABLE, everything else as it loaded."""
+        context and the settings in _RETUNABLE, everything else as it loaded. A load naming no
+        adapters takes the held ones first, also for the fresh worker that replaces this one."""
+        self._keep_held_lora_adapters(sub_config)
         proc = self._proc
         entry = self.models.get(model_name)
         held_proc, held = getattr(self, "_worker_load_settings", None) or (None, None)
@@ -2829,10 +2866,53 @@ class InferenceOrchestrator:
             with self._dispatcher_lifecycle_lock:
                 self._worker_reserved_for = None
 
-    def set_mlx_lora_adapter(self, model_name: str, adapter_path: Optional[str]) -> dict:
-        """Attach a LoRA adapter to the idle MLX worker's loaded base in place, or detach it with
-        None. Raises LoraAdapterUnavailable when the worker cannot take it now, ValueError when the
-        adapter is refused, RuntimeError when attaching failed."""
+    def _keep_held_lora_adapters(self, sub_config: dict) -> None:
+        """As GGUF keeps the same model's extra args: a load naming no adapters keeps the ones attached
+        to its checkpoint and variant. Once the worker is gone they come back for the owner only: a
+        managed account could not detach them."""
+        from utils.account_context import is_owner_context
+
+        if sub_config.get("mlx_lora_adapters") is not None:
+            return
+        checkpoint = lora_checkpoint_identity(sub_config.get("model_name"))
+        variant = sub_config.get("gguf_variant")
+        source = self.held_lora_adapters()
+        if source and source[0] == checkpoint and same_lora_variant(source[1], variant):
+            sub_config["mlx_lora_adapters"] = source[2]
+        if not sub_config.get("mlx_lora_adapters") and is_owner_context():
+            last = _last_lora_adapters.get((checkpoint, (variant or "").strip()))
+            if last:
+                sub_config["mlx_lora_adapters"] = last
+
+    def held_lora_adapters(self):
+        """``(checkpoint identity, variant, [[folder, scale], ...])`` attached to the live worker, else
+        None. The identity is the one taken at load: a symlink retargeted since names another model."""
+        held_proc, held = getattr(self, "_worker_load_settings", None) or (None, None)
+        if held is None or held_proc is not self._proc or not self.active_model_name:
+            return None
+        checkpoint = getattr(self, "_held_checkpoint", None) or lora_checkpoint_identity(
+            self.active_model_name
+        )
+        return checkpoint, held.get("gguf_variant"), held.get("mlx_lora_adapters") or []
+
+    def _hold_lora_adapters(self, proc, fields: dict) -> None:
+        """A load that only retunes the worker compares against the adapters it holds now."""
+        from utils.account_context import is_owner_context
+
+        held_proc, held = getattr(self, "_worker_load_settings", None) or (None, None)
+        if held_proc is proc and held is not None:
+            attached = zip(
+                fields.get("mlx_lora_adapters") or [], fields.get("mlx_lora_adapter_scales") or []
+            )
+            held["mlx_lora_adapters"] = [list(adapter) for adapter in attached]
+            live = self.held_lora_adapters()  # None once an unload overtook the change
+            if live is not None and is_owner_context():
+                _last_lora_adapters[live[0], (live[1] or "").strip()] = live[2]
+
+    def set_mlx_lora_adapters(self, model_name: str, adapters: list) -> dict:
+        """Attach LoRA adapters ``[(folder, scale)]`` to the idle MLX worker's loaded base in place,
+        replacing the attached ones; an empty list detaches. Raises LoraAdapterUnavailable when the
+        worker cannot take them now, ValueError when refused, RuntimeError when attaching failed."""
         proc = self._proc
         entry = self.models.get(model_name)
         if entry is None or not entry.get("is_mlx") or self.active_model_name != model_name:
@@ -2845,7 +2925,8 @@ class InferenceOrchestrator:
             self._worker_reserved_for = "a LoRA adapter is being attached"
         acquired = False
         try:
-            if self._replies_in_flight() or not self._wait_worker_idle():
+            # A reply that just finished can still be delivering its last chunk.
+            if not self._wait_worker_idle(timeout = 5.0):
                 raise LoraAdapterUnavailable("Wait for the reply to finish, then try again.")
             acquired = self._gen_lock.acquire(timeout = 5.0)
             if not acquired or self._proc is not proc:
@@ -2865,7 +2946,7 @@ class InferenceOrchestrator:
                 self._send_cmd(
                     {
                         "type": "set_lora_adapter",
-                        "adapter_path": adapter_path,
+                        "adapters": [list(adapter) for adapter in adapters],
                         "request_id": request_id,
                     }
                 )
@@ -2873,7 +2954,9 @@ class InferenceOrchestrator:
                     "lora_adapter_set", timeout = 300.0, expected_request_id = request_id
                 )
             fields = resp.get("fields") or {}
-            entry["mlx_lora_adapter"] = fields.get("mlx_lora_adapter")
+            for key in ("mlx_lora_adapters", "mlx_lora_adapter_scales", "mlx_lora_adapter_note"):
+                entry[key] = fields.get(key)
+            self._hold_lora_adapters(proc, fields)
             if resp.get("error"):
                 raise (ValueError if resp.get("refused") else RuntimeError)(resp["error"])
             return fields

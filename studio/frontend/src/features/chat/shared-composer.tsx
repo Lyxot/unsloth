@@ -2015,6 +2015,9 @@ export function SharedComposer({
           saveSpeculativeType(effectiveSpeculativeType);
         }
         persistGpuMemoryModeOnLoad(resp, effectiveGpuMemoryMode);
+        if (resp.mlx_lora_adapter_note) {
+          toast.warning(resp.mlx_lora_adapter_note);
+        }
         const compareOffload = offloadWarning(offloadCountsFrom(resp));
         if (compareOffload) {
           toast.warning(
@@ -2159,7 +2162,8 @@ export function SharedComposer({
               ? committedMlxServerTuningState(ownConfig)
               : clearedServerTuningState()),
           // The status applier is held off during the load, so record this pane's args now.
-          loadedMlxLoraAdapter: resp.mlx_lora_adapter ?? null,
+          loadedMlxLoraAdapters: resp.mlx_lora_adapters ?? [],
+          loadedMlxLoraAdapterScales: resp.mlx_lora_adapter_scales ?? [],
           loadedLlamaExtraArgs:
             resp.requested_llama_extra_args !== undefined
               ? (resp.requested_llama_extra_args ?? [])

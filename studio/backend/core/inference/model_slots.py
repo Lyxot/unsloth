@@ -289,6 +289,14 @@ def _drop_where(predicate, strict: bool = False) -> int:
     return len(doomed)
 
 
+def holds_mlx_lora_adapters(resident) -> bool:
+    """An MLX model with LoRA adapters attached stays resident: a reload would come back without them."""
+    entry = (getattr(resident, "models", None) or {}).get(
+        getattr(resident, "active_model_name", None)
+    )
+    return isinstance(entry, dict) and bool(entry.get("mlx_lora_adapters"))
+
+
 def unload_extra_models(
     keep = None,
     spare_filling: bool = False,
@@ -298,8 +306,12 @@ def unload_extra_models(
 
     def doomed(slot, filling):
         loaded = slot.llama.is_loaded or slot.orchestrator.active_model_name
+        # A ``keep`` filter also spares an MLX model with LoRA adapters attached in place.
         return not (spare_filling and filling) and (
-            keep is None or bool(loaded and not keep(slot.llama))
+            keep is None
+            or bool(
+                loaded and not keep(slot.llama) and not holds_mlx_lora_adapters(slot.orchestrator)
+            )
         )
 
     return _drop_where(doomed, strict)

@@ -9141,6 +9141,8 @@ export const vi = {
       addAdapter: "Thêm bộ điều hợp",
       attachedAria: "Bộ điều hợp LoRA đã gắn",
       detachAria: "Tháo {name}",
+      scaleAria: "Tỷ lệ của {name}",
+      mlxHint: "Các thư mục bộ điều hợp LoRA (Unsloth MLX hoặc PEFT) được huấn luyện trên mô hình nền này. Chúng được gắn vào mô hình đã tải mà không cần tải lại, mỗi bộ được nhân theo số của nó, và vẫn được gắn khi mô hình tải lại.",
     },
     extraArgs: {
       label: "Đối số bổ sung",

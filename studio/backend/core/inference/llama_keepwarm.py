@@ -977,6 +977,10 @@ async def idle_unload_loop(poll_seconds: float = 15.0) -> None:
     def _user_pinned(b) -> bool:
         """Whether the API-only setting spares this model; re-read like other settings, since a KV
         save can outlive the toggle. getattr keeps foreign backends on the unload-all path."""
+        from core.inference.model_slots import holds_mlx_lora_adapters
+
+        if holds_mlx_lora_adapters(b):
+            return True
         return get_auto_unload_api_only() and getattr(b, "_loaded_by_user_action", False)
 
     seen_model = None

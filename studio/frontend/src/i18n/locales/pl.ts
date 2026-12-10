@@ -9199,6 +9199,8 @@ export const pl = {
       addAdapter: "Dodaj adapter",
       attachedAria: "Dołączone adaptery LoRA",
       detachAria: "Odłącz {name}",
+      scaleAria: "Skala adaptera {name}",
+      mlxHint: "Foldery adapterów LoRA (Unsloth MLX lub PEFT) wytrenowanych na tym modelu bazowym. Dołączają do wczytanego modelu bez jego ponownego wczytywania, każdy skalowany swoją liczbą, i pozostają dołączone po ponownym wczytaniu modelu.",
     },
     extraArgs: {
       label: "Dodatkowe argumenty",

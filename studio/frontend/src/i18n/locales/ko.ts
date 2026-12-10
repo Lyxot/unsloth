@@ -8679,6 +8679,8 @@ export const ko = {
       addAdapter: "어댑터 추가",
       attachedAria: "연결된 LoRA 어댑터",
       detachAria: "{name} 연결 해제",
+      scaleAria: "{name} 배율",
+      mlxHint: "이 기본 모델로 학습한 LoRA 어댑터 폴더(Unsloth MLX 또는 PEFT)입니다. 모델을 다시 로드하지 않고 로드된 모델에 연결되며, 각각 지정한 숫자로 배율이 적용되고, 모델을 다시 로드해도 연결이 유지됩니다.",
     },
     extraArgs: {
       label: "추가 인수",

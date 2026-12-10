@@ -42,7 +42,6 @@ HOST_PATH_HANDLE_FIELDS = frozenset(
         "resume_from_checkpoint",
         "model_snapshot_path",
         "dataset_snapshot_path",
-        "mlx_lora_adapter",
     }
 )
 
@@ -55,6 +54,7 @@ HOST_PATH_TEXT_FIELDS = frozenset(
         "message",
         "transformer_quant_backend_reason",
         "sd_cpp_cudnn_reason",
+        "mlx_lora_adapter_note",
     }
 )
 
@@ -75,7 +75,9 @@ HOST_PATH_LIST_FIELDS = frozenset(
 )
 
 # Referenced entry by entry: emptying leaves a resumable checkpoint with no dataset to resume on.
-HOST_PATH_HANDLE_LIST_FIELDS = frozenset({"local_datasets", "local_eval_datasets"})
+HOST_PATH_HANDLE_LIST_FIELDS = frozenset(
+    {"local_datasets", "local_eval_datasets", "mlx_lora_adapters"}
+)
 
 # A path on the inventory objects and a repo id elsewhere, so never redacted by field name alone.
 HOST_PATH_AMBIGUOUS_FIELD = "path"

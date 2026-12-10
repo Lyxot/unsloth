@@ -9145,6 +9145,8 @@ export const id = {
       addAdapter: "Tambahkan adapter",
       attachedAria: "Adapter LoRA terlampir",
       detachAria: "Lepaskan {name}",
+      scaleAria: "Skala {name}",
+      mlxHint: "Folder adapter LoRA (Unsloth MLX atau PEFT) yang dilatih pada model dasar ini. Adapter dipasang ke model yang sudah dimuat tanpa memuat ulang, masing-masing diskalakan dengan angkanya, dan tetap terpasang saat model dimuat ulang.",
     },
     extraArgs: {
       label: "Argumen Tambahan",

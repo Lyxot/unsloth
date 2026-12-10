@@ -8811,6 +8811,8 @@ export const he = {
       addAdapter: "הוסף מתאם",
       attachedAria: "מתאמי LoRA מצורפים",
       detachAria: "נתק את {name}",
+      scaleAria: "קנה המידה של {name}",
+      mlxHint: "תיקיות של מתאמי LoRA (Unsloth MLX או PEFT) שאומנו על מודל הבסיס הזה. הם מצורפים למודל הטעון בלי לטעון אותו מחדש, כל אחד מוכפל במספר שלו, ונשארים מצורפים כשהמודל נטען מחדש.",
     },
     extraArgs: {
       label: "ארגומנטים נוספים",

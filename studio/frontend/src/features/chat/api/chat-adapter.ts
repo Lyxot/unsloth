@@ -4496,7 +4496,8 @@ async function autoLoadSmallestModel(options?: AutoLoadOptions): Promise<{
           loadedNUbatch: committedNUbatch,
           ...committedServerTuningState(config, loadResp.is_diffusion ?? false),
           // Seed rollback args here; the status applier cannot while the loading lease is held.
-          loadedMlxLoraAdapter: loadResp.mlx_lora_adapter ?? null,
+          loadedMlxLoraAdapters: loadResp.mlx_lora_adapters ?? [],
+          loadedMlxLoraAdapterScales: loadResp.mlx_lora_adapter_scales ?? [],
           loadedLlamaExtraArgs:
             loadResp.requested_llama_extra_args !== undefined
               ? (loadResp.requested_llama_extra_args ?? [])
@@ -4557,7 +4558,8 @@ async function autoLoadSmallestModel(options?: AutoLoadOptions): Promise<{
           loadedNUbatch: nUbatch,
           ...(mlx ? committedMlxServerTuningState(config) : clearedServerTuningState()),
           // Clear the baseline so a rollback to this model does not resend a GGUF's arguments.
-          loadedMlxLoraAdapter: loadResp.mlx_lora_adapter ?? null,
+          loadedMlxLoraAdapters: loadResp.mlx_lora_adapters ?? [],
+          loadedMlxLoraAdapterScales: loadResp.mlx_lora_adapter_scales ?? [],
           loadedLlamaExtraArgs: null,
           tensorParallel: loadResp.tensor_parallel ?? false,
           loadedTensorParallel: loadResp.tensor_parallel ?? false,

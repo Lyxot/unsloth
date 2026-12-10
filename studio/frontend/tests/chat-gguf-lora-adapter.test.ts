@@ -14,6 +14,7 @@ import {
 import {
   mlxLoraAdapterChoices,
   mlxLoraAdapterLabel,
+  mlxLoraAdapterList,
 } from "../src/features/model-picker/model-config/mlx-lora-adapter.ts";
 
 import { enText } from "./helpers/en-text.ts";
@@ -214,6 +215,7 @@ test("an MLX base lists LoRA adapter folders, with or without a GGUF beside them
   const twin = (run: string) => ({ id: `/exports/${run}/ckpt-9`, baseModel: "m", exportType: "lora" });
   const labels = mlxLoraAdapterChoices([twin("a"), twin("b"), rows[0]], "m").map((c) => c.label);
   assert.deepEqual(labels, ["a/ckpt-9", "b/ckpt-9", "other (unsloth/Llama-3.2-1B)"]);
+  assert.deepEqual(mlxLoraAdapterList(["/a", "/b"], [0.5]), [{ path: "/a", scale: 0.5 }, { path: "/b", scale: 1 }]);
 });
 
 test("the MLX LoRA row shows on the loaded MLX base for the owner, and the chip names its adapter", () => {
@@ -225,26 +227,42 @@ test("the MLX LoRA row shows on the loaded MLX base for the owner, and the chip 
   const picker = readSrc(
     "components/assistant-ui/composer-model-picker/composer-model-picker.tsx",
   );
-  assert.match(picker, /loadedMlxLoraAdapter \? \[mlxLoraAdapterLabel\(loadedMlxLoraAdapter\)\]/);
+  assert.match(picker, /\.\.\.loadedMlxLoraAdapters\.map\(mlxLoraAdapterLabel\)/);
   assert.match(
     readSrc("features/chat/lib/apply-inference-status-to-store.ts"),
-    /loadedMlxLoraAdapter: status\.mlx_lora_adapter \?\? null,/,
+    /loadedMlxLoraAdapters: status\.mlx_lora_adapters \?\? \[\],\s*loadedMlxLoraAdapterScales: status\.mlx_lora_adapter_scales \?\? \[\],/,
   );
   // The name chat sends, which the server resolves to its resident; a load id can be stale.
-  assert.match(page, /const served = servedCheckpoint\(loadedModels, modelPath, activeGgufVariant\);\s*const \{ adapter, note \} = await setMlxLoraAdapter\(served, adapterPath\)/);
+  assert.match(page, /const served = servedCheckpoint\(loadedModels, modelPath, activeGgufVariant\);\s*const \{ adapters, note \} = await setMlxLoraAdapters\(served, next\)/);
   assert.match(page, /function MlxLoraAdapterRow\(\) \{\s*const t = useT\(\);\s*const modelPath = useChatRuntimeStore\(\(s\) => s\.params\.checkpoint\);/);
   // A reply for a model no longer selected must not land on the selected model's chip.
-  assert.match(page, /if \(useChatRuntimeStore\.getState\(\)\.params\.checkpoint === modelPath\) \{\s*useChatRuntimeStore\.setState\(\{ loadedMlxLoraAdapter: adapter \}\)/);
+  assert.match(page, /if \(useChatRuntimeStore\.getState\(\)\.params\.checkpoint === modelPath\) \{\s*show\(adapters\);/);
+  assert.match(page, /const apply = \(next: readonly MlxLoraAdapter\[\]\) =>\s*trackMlxLoraAdapterChange\(change\(next\)\);/);
   // Every change re-reads status, superseding a refresh that read it before the change; a failure reads it alone.
   assert.match(page, /finally \{\s*setPending\(false\);\s*\/\/[^\n]*\n\s*void syncInferenceStatusToStore\(/);
-  assert.match(page, /await getInferenceStatus\(undefined, modelPath\)[^;]*;\s*if \(status && useChatRuntimeStore\.getState\(\)\.params\.checkpoint === modelPath\) \{\s*useChatRuntimeStore\.setState\(\{ loadedMlxLoraAdapter: status\.mlx_lora_adapter \?\? null \}\)/);
+  assert.match(page, /await getInferenceStatus\(undefined, modelPath\)[^;]*;\s*if \(status && useChatRuntimeStore\.getState\(\)\.params\.checkpoint === modelPath\) \{\s*show\(mlxLoraAdapterList\(status\.mlx_lora_adapters, status\.mlx_lora_adapter_scales\)\);/);
+  assert.match(page, /const modelLoading = useChatRuntimeStore\(\(s\) => s\.modelLoading\);\s*const busy = pending \|\| modelLoading;/);
+  const row = page.slice(page.indexOf("function MlxLoraAdapterRow() {"), page.indexOf("\nfunction ExtraArgsRow"));
+  assert.equal(row.match(/disabled=\{busy\}/g)?.length, 5, "every adapter control");
+  assert.match(row, /const pending = useChatRuntimeStore\(\(s\) => s\.mlxLoraAdapterPending\);/);
+  assert.match(row, /const change = async \(next: readonly MlxLoraAdapter\[\]\) => \{\s*setPending\(true\);/);
+  assert.doesNotMatch(row, /disabled=\{pending\}/);
+  const runtime = readSrc("features/chat/hooks/use-chat-model-runtime.ts");
+  assert.match(
+    runtime,
+    /\.\.\.\(targetIsMlx &&\s*isAccountOwner\(\) &&\s*currentCheckpoint === modelId &&\s*\(stateBeforeUnload\.activeGgufVariant \?\? null\) === \(ggufVariant \?\? null\)\s*\? \{\s*mlx_lora_adapters: stateBeforeUnload\.loadedMlxLoraAdapters,\s*mlx_lora_adapter_scales: stateBeforeUnload\.loadedMlxLoraAdapterScales,/,
+  );
+  assert.match(readSrc("features/model-picker/components/model-config-page.tsx"), /min=\{-4\}\s*max=\{4\}\s*step=\{0\.01\}/);
+  assert.match(readSrc("features/chat/shared-composer.tsx"), /if \(resp\.mlx_lora_adapter_note\) \{\s*toast\.warning\(resp\.mlx_lora_adapter_note\);/);
+  assert.match(runtime, /\.\.\.\(isAccountOwner\(\)\s*\? \{\s*mlx_lora_adapters: rollbackState\.loadedMlxLoraAdapters,\s*mlx_lora_adapter_scales: rollbackState\.loadedMlxLoraAdapterScales,/);
+  assert.match(runtime, /await mlxLoraAdapterChangeSettled\(\);\s*\/\/[^\n]*\n\s*if \(rivalLoadStarted\(\) \|\| modelSelectionIntentEpoch !== loadIntentId\)/);
   // A load replaces the base, and the status applier is held off while it commits.
   for (const [file, commits] of [
     ["features/chat/shared-composer.tsx", 1],
     ["features/chat/api/chat-adapter.ts", 2],
     ["features/chat/hooks/use-chat-model-runtime.ts", 1],
   ] as const) {
-    const found = readSrc(file).match(/loadedMlxLoraAdapter: (resp|loadResp|loadResponse)\.mlx_lora_adapter \?\? null,/g);
+    const found = readSrc(file).match(/loadedMlxLoraAdapters: (resp|loadResp|loadResponse)\.mlx_lora_adapters \?\? \[\],\s*loadedMlxLoraAdapterScales: \1\.mlx_lora_adapter_scales \?\? \[\],/g);
     assert.equal(found?.length, commits, file);
   }
 });

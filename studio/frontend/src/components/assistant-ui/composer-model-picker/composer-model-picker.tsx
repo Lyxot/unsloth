@@ -4566,12 +4566,12 @@ export function ComposerModelPicker({
       ? t("composerModelPicker.chip.modelsLoaded", { count: loadedModels.length })
       : null;
   const loadedLlamaExtraArgs = useChatRuntimeStore((s) => s.loadedLlamaExtraArgs);
-  const loadedMlxLoraAdapter = useChatRuntimeStore((s) => s.loadedMlxLoraAdapter);
+  const loadedMlxLoraAdapters = useChatRuntimeStore((s) => s.loadedMlxLoraAdapters);
   const loraNames =
     !pane && chosenLoaded && !pending
       ? [
           ...attachedLoraAdapters(loadedLlamaExtraArgs).map((a) => loraAdapterLabel(a.path)),
-          ...(loadedMlxLoraAdapter ? [mlxLoraAdapterLabel(loadedMlxLoraAdapter)] : []),
+          ...loadedMlxLoraAdapters.map(mlxLoraAdapterLabel),
         ]
       : [];
   const attachedLoraDetail =

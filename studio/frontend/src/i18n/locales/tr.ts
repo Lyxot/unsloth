@@ -9136,6 +9136,8 @@ export const tr = {
       addAdapter: "Adaptör ekle",
       attachedAria: "Eklenen LoRA adaptörleri",
       detachAria: "{name} öğesini çıkar",
+      scaleAria: "{name} ölçeği",
+      mlxHint: "Bu temel modelle eğitilmiş LoRA adaptörü klasörleri (Unsloth MLX veya PEFT). Yüklü modele, model yeniden yüklenmeden eklenirler; her biri kendi sayısıyla ölçeklenir ve model yeniden yüklendiğinde ekli kalırlar.",
     },
     extraArgs: {
       label: "Ek Argümanlar",

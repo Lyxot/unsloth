@@ -8839,6 +8839,8 @@ export const de = {
       addAdapter: "Adapter hinzufügen",
       attachedAria: "Angehängte LoRA-Adapter",
       detachAria: "{name} entfernen",
+      scaleAria: "Skalierung von {name}",
+      mlxHint: "Ordner mit LoRA-Adaptern (Unsloth MLX oder PEFT), die auf diesem Basismodell trainiert wurden. Sie werden dem geladenen Modell ohne Neuladen hinzugefügt, jeweils mit ihrer Zahl skaliert, und bleiben beim Neuladen des Modells erhalten.",
     },
     extraArgs: {
       label: "Zusätzliche Argumente",
