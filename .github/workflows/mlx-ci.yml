@@ -180,7 +180,7 @@ jobs:
             'torch==2.10.0'
           # Retry: github.com occasionally 500s on the git fetch.
           for attempt in 1 2 3; do
-            if pip install "unsloth_zoo @ git+https://github.com/unslothai/unsloth-zoo"; then
+            if pip install "unsloth_zoo @ git+https://github.com/Lyxot/unsloth-zoo@feat/mlx-vlm-086"; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
