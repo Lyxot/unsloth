@@ -1987,10 +1987,13 @@ if _IS_MLX:
         "warmup_steps": 0,
         "weight_decay": 0.0,
     }
-    # Trainers whose TRL config does not take the policy trainers' defaults above: GKDConfig is an SFTConfig.
+    # Trainers whose TRL config does not take the policy trainers' defaults above.
     _MLX_TRL_STEM_DEFAULTS = {
         "GKD": {"learning_rate": 2e-5},
         "AsyncDistillation": {"logging_steps": 1},
+        "GOLD": {"learning_rate": 1e-7},
+        "SDFT": {"learning_rate": 5e-5},
+        "SDPO": {"learning_rate": 5e-5},
     }
     # Defaults TRL changed: stem -> first release, new defaults.
     _MLX_TRL_VERSIONED_DEFAULTS = {
@@ -2337,6 +2340,84 @@ if _IS_MLX:
             ("unsloth_ga_token_mean",),
             False,
         ),
+        (
+            "GOLD",
+            "MLXGOLDTrainer",
+            "MLXGOLDConfig",
+            (
+                "model",
+                "teacher_model",
+                "args",
+                "data_collator",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "compute_metrics",
+                "callbacks",
+                "optimizers",
+                "preprocess_logits_for_metrics",
+                "peft_config",
+            ),
+            ("teacher_model",),
+            False,
+        ),
+        (
+            "IWOPD",
+            "MLXIWOPDTrainer",
+            "MLXIWOPDConfig",
+            (
+                "model",
+                "teacher_model",
+                "args",
+                "data_collator",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "compute_metrics",
+                "callbacks",
+                "optimizers",
+                "preprocess_logits_for_metrics",
+                "peft_config",
+            ),
+            ("teacher_model",),
+            False,
+        ),
+        (
+            "SDFT",
+            "MLXSDFTTrainer",
+            "MLXSDFTConfig",
+            (
+                "model",
+                "args",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "callbacks",
+                "optimizers",
+                "peft_config",
+            ),
+            (),
+            True,
+        ),
+        (
+            "SDPO",
+            "MLXSDPOTrainer",
+            "MLXSDPOConfig",
+            (
+                "model",
+                "reward_funcs",
+                "args",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "reward_processing_classes",
+                "callbacks",
+                "optimizers",
+                "peft_config",
+            ),
+            ("reward_funcs", "reward_processing_classes"),
+            True,
+        ),
     )
 
     # trl.experimental modules whose trainers MLX maps, by module name.
@@ -2345,6 +2426,10 @@ if _IS_MLX:
         "distillation": "Distillation",
         "server_distillation": "ServerDistillation",
         "async_distillation": "AsyncDistillation",
+        "gold": "GOLD",
+        "iw_opd": "IWOPD",
+        "sdft": "SDFT",
+        "sdpo": "SDPO",
     }
 
     def _mlx_trl_folder(name):
