@@ -510,6 +510,18 @@ assert ServerDistillationTrainer(model, Built("o", "http://t"), [], None, stub).
 assert (AsyncDistillationConfig(output_dir="o").logging_steps, AsyncDistillationConfig(output_dir="o").learning_rate) == (1, 1e-6)
 assert AsyncDistillationTrainer(model, AsyncDistillationConfig(output_dir="o"), [], stub)._gkd_teacher == {"default": "http://localhost:8001"}
 assert not AsyncDistillationTrainer(model, AsyncDistillationConfig(output_dir="o"), [], stub, unsloth_ga_token_mean=False)._unsloth_ga_token_mean
+from trl.experimental.gold import GOLDConfig, GOLDTrainer
+from trl.experimental.iw_opd.iw_opd_trainer import IWOPDTrainer
+from trl.experimental.sdft import SDFTConfig, SDFTTrainer
+from trl.experimental.sdpo import SDPOConfig, SDPOTrainer
+gold = GOLDConfig(output_dir="o")
+assert (gold.learning_rate, gold.lmbda, gold.temperature, gold.logging_steps) == (1e-7, 0.5, 0.9, 10)
+assert GOLDTrainer(model, "base", gold, None, [], None, stub)._gkd_teacher == "base"
+assert IWOPDTrainer(model, "base", trl.IWOPDConfig(output_dir="o"), None, [], None, stub)._gkd_teacher == "base"
+sdft, sdpo = (config(output_dir="o", max_completion_length=32) for config in (SDFTConfig, SDPOConfig))
+assert (sdft.learning_rate, sdft.teacher_model_kind, sdpo.learning_rate, sdpo.teacher_model_kind) == (5e-5, "base", 5e-5, "ema")
+assert SDFTTrainer(model, sdft, [], None, stub).args.dataset_order == "default"
+assert SDPOTrainer(model, [len], sdpo, [], None, stub).reward_funcs == [len]
 
 over = trl.DPOTrainer(model=model, args=trl.DPOConfig(output_dir="o"), train_dataset=[], max_grad_norm=0, dataset_order="default").args
 assert (over.max_grad_norm, over.dataset_order) == (0, "default")
