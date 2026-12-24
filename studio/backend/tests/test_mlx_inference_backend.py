@@ -1770,10 +1770,11 @@ def test_the_worker_carries_the_offload_knobs_into_the_load_and_back(monkeypatch
     )
     asked, sent = {}, []
     entry = {"mlx_offload": {"experts": {"applied": 0.75, "requested": 0.75}, "disk_bytes": 7}}
+    template_info = {"template": None, "renderer_late_system": True}
     backend = SimpleNamespace(
         device = "mlx",
         active_model_name = model.identifier,
-        models = {model.identifier: entry},
+        models = {model.identifier: {**entry, "chat_template_info": template_info}},
         load_model = lambda **kw: asked.update(kw) or True,
     )
     monkeypatch.setattr(worker, "_build_model_config", lambda config: model)
@@ -1793,6 +1794,7 @@ def test_the_worker_carries_the_offload_knobs_into_the_load_and_back(monkeypatch
     assert asked["offload"] == ("off", 0.75)
     (loaded,) = [item for item in sent if item.get("type") == "loaded"]
     assert {k: loaded["model_info"][k] for k in entry} == entry
+    assert template_info.items() <= loaded["model_info"]["chat_template_info"].items()
 
 
 @pytest.mark.parametrize("is_lora", [False, True])

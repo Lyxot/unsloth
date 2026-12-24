@@ -4005,9 +4005,16 @@ class InferenceBackend:
                 and bool(reasoning_content.strip())
             )
 
-            if role in ["system", "user", "assistant"] and (
-                content.strip() or has_reasoning_content
-            ):
+            if role == "system" and content.strip():
+                # The manual formats below keep one system turn at most, so later ones join the first.
+                if chat_messages and chat_messages[0]["role"] == "system":
+                    chat_messages[0]["content"] += f"\n\n{content}"
+                else:
+                    chat_messages.insert(0, {"role": "system", "content": content})
+                last_role = last_role or "system"
+                continue
+
+            if role in ["user", "assistant"] and (content.strip() or has_reasoning_content):
                 if role == last_role == "user":
                     # Merged: skipping the later turn would answer the previous message.
                     previous = chat_messages[-1]
@@ -4029,8 +4036,6 @@ class InferenceBackend:
                         assistant_message["reasoning_content"] = reasoning_content
                     chat_messages.append(assistant_message)
                     last_role = role
-                elif role == "system":
-                    continue
 
         # A continuation resumes that turn, so dropping it would restart the answer.
         _continuing = continue_final_message and bool(

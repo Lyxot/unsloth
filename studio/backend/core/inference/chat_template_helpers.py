@@ -1423,6 +1423,19 @@ def renderer_tool_flags(target) -> Optional[dict]:
     return {"supports_tools": True, "replays_reasoning_content": "probe_thought" in out}
 
 
+def renderer_keeps_late_system(target) -> bool:
+    from utils.current_date_prompt_settings import keeps_late_system_turns
+
+    def render(turns, generating):
+        return target.apply_chat_template(turns, tokenize = False, add_generation_prompt = generating)
+
+    orders = ("user assistant system user", "user system user", "user assistant user system")
+    try:
+        return all(keeps_late_system_turns(render, tuple(order.split())) for order in orders)
+    except Exception:
+        return False
+
+
 def mapped_chat_template(model_info: dict, active_model_name):
     """Resolved on a copy, since get_chat_template mutates the tokenizer and other requests render it."""
     if not isinstance(model_info, dict):
@@ -3081,6 +3094,7 @@ def messages_have_tool_history(messages) -> bool:
 
 def alternating_turns(messages: list, keep_reasoning: bool = False) -> list:
     """Alternating user/assistant text turns ending on the newest user; same-role: later kept.
+    System turns stay where they stand.
     ``keep_reasoning`` carries an assistant turn's ``reasoning_content`` for templates that replay it."""
     from core.inference.message_content import content_to_text, named_turn
 
@@ -3090,8 +3104,13 @@ def alternating_turns(messages: list, keep_reasoning: bool = False) -> list:
         default = -1,
     )
     turns = []
-    for index, message in enumerate(messages[: newest + 1]):
+    for index, message in enumerate(messages):
         turn = message
+        if isinstance(message, dict) and message.get("role") == "system":
+            turns.append(message)
+            continue
+        if index > newest:
+            continue
         if index != newest:
             if not isinstance(message, dict) or message.get("role") not in ("user", "assistant"):
                 continue

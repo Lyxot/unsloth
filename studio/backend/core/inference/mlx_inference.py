@@ -3901,10 +3901,15 @@ def _usable_template(value):
 
 
 def _python_renderer_flags(tokenizer) -> dict:
-    from core.inference.chat_template_helpers import renderer_reasoning_flags, renderer_tool_flags
+    from core.inference.chat_template_helpers import (
+        renderer_keeps_late_system,
+        renderer_reasoning_flags,
+        renderer_tool_flags,
+    )
     return {
         "renderer_reasoning": renderer_reasoning_flags(tokenizer),
         "renderer_tools": renderer_tool_flags(tokenizer),
+        "renderer_late_system": renderer_keeps_late_system(tokenizer),
     }
 
 
@@ -8617,9 +8622,10 @@ class MLXInferenceBackend:
             "processor_template": None,
             "renders_image": False,
             "accepts_multiple_images": False,
-            # Reasoning and tool flags probed from a renderer with no template text.
+            # Probed from a renderer with no template text.
             "renderer_reasoning": None,
             "renderer_tools": None,
+            "renderer_late_system": None,
         }
         from core.inference.chat_template_helpers import (
             chat_render_target as _chat_render_target,

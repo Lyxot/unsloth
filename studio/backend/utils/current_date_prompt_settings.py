@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
+from itertools import product
 import os
 import re
 from typing import Any
@@ -174,9 +175,8 @@ def _render_probe(template, messages: list[dict], tools: list | None, controls: 
         messages = messages,
         tools = tools,
         documents = None,
-        add_generation_prompt = False,
         **_PROBE_SPECIAL_TOKENS,
-        **controls,
+        **{"add_generation_prompt": False, **controls},
     )
 
 
@@ -214,6 +214,109 @@ def template_accepts_followup_system(
     except Exception:
         return False
     return True
+
+
+def without_repeated_exchanges(roles) -> tuple[str, ...]:
+    """*roles* with a pattern repeated in a row kept twice, so a long chat costs little more to probe.
+    Every system turn stays, since each one's place is what the probe checks."""
+    out: list[str] = []
+    for role in roles:
+        out.append(role)
+        # Even lengths only: some templates check alternation by position.
+        for size in range(2, 17, 2):
+            last = out[-size:]
+            if "system" not in last and last * 3 == out[-3 * size :]:
+                del out[-size:]
+    return tuple(out)
+
+
+def _probe_turns(roles: tuple[str, ...]) -> list[dict]:
+    """One turn per role, each marked with its position; "call" is an assistant turn calling a tool, "tool" its
+    result."""
+    turns, calls = [], []
+    for i, role in enumerate(roles):
+        text = f"UNSLOTH_TURN_PROBE_{i}."
+        # Mistral takes only nine letters or digits.
+        call = {"id": f"UNSLOTH{i % 100:02}", "type": "function"}
+        call["function"] = {"name": "probe", "arguments": {"value": text} if role == "call" else {}}
+        if role == "call":
+            calls = [call]
+            turns.append({"role": "assistant", "content": "", "tool_calls": calls})
+        elif role == "tool":
+            if turns and turns[-1]["role"] == "tool":
+                calls.append(call)
+            answered = (calls or [call])[-1]["id"]
+            turns.append({"role": "tool", "content": text, "tool_call_id": answered})
+        else:
+            turns.append({"role": role, "content": text})
+    return turns
+
+
+def keeps_late_system_turns(render, roles: tuple[str, ...]) -> bool:
+    """Whether ``render(messages, generating)`` writes every turn once and in the order sent, with and without a
+    leading system turn, and still does once compaction evicts the turns before the newest user turn."""
+    newest = max((i for i, role in enumerate(roles) if role == "user"), default = 0)
+    kept = tuple(role for i, role in enumerate(roles) if role == "system" or i >= newest)
+    short = without_repeated_exchanges(roles)
+    orders = (short, ("system", *short), kept, ("system", *kept))
+    # A resumed reply renders without the generation prompt. The whole chat is rendered once, since a
+    # template may write only the latest turns.
+    for order, generating in dict.fromkeys(
+        (*product(orders, (True, False)), (("system", *roles), True))
+    ):
+        turns = _probe_turns(order)
+        marks = [f"UNSLOTH_TURN_PROBE_{i}." for i in range(len(order))]
+        written = re.findall(r"UNSLOTH_TURN_PROBE_\d+\.", render(turns, generating))
+        if written == marks:
+            continue
+        # A call or result the template drops with no system turn near it is not this order's loss.
+        hoisted = render([t for t in turns if t["role"] != "system"], generating)
+        if written != [
+            mark
+            for mark, role in zip(marks, order)
+            if role not in ("call", "tool") or mark in hoisted
+        ]:
+            return False
+    return True
+
+
+@lru_cache(maxsize = 64)
+def template_keeps_late_system_turns(
+    chat_template: str | None,
+    roles: tuple[str, ...],
+    tools: bool = False,
+    parts: bool = False,
+) -> bool:
+    """:func:`keeps_late_system_turns` for a template's text; ``roles`` leaves the leading system turns out."""
+    if not chat_template:
+        return False
+    catalog = PROBE_TOOLS if tools else None
+
+    def render(messages, generating):
+        if as_parts:
+            messages = [
+                {**m, "content": [{"type": "text", "text": m["content"]}] * bool(m["content"])}
+                for m in messages
+            ]
+        return _render_probe(template, messages, catalog, {"add_generation_prompt": generating})
+
+    # Generation flattens part lists for a template that cannot take them.
+    for as_parts in (True, False) if parts else (False,):
+        try:
+            template = _compile_probe(chat_template, _server_date())
+            return keeps_late_system_turns(render, roles)
+        except Exception:
+            continue
+    return False
+
+
+def template_writes_tools(chat_template: str | None, roles: tuple[str, ...], tools: list) -> bool:
+    """Whether *tools* change the prompt, as the worker checks before it turns to the shipped template."""
+    try:
+        template, turns = _compile_probe(chat_template, _server_date()), _probe_turns(roles)
+        return _render_probe(template, turns, tools, {}) != _render_probe(template, turns, None, {})
+    except Exception:
+        return False
 
 
 @lru_cache(maxsize = 16)

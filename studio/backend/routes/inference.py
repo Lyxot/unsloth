@@ -211,9 +211,11 @@ from core.inference.llama_cpp import (
     reasoning_effort_is_off,
     requested_video_fps,
 )
+from core.inference.message_content import content_to_text
 from core.inference.model_slots import ExtraSlot as _ExtraSlot
 from core.inference.llama_video_input import shrink_video_for_llama
 from core.inference.chat_template_helpers import (
+    alternating_turns,
     coalesce_consecutive_user_turns as _coalesce_consecutive_user_turns,
     merge_user_content as _merge_user_content,
 )
@@ -4375,7 +4377,9 @@ from utils.current_date_prompt_settings import (
     current_date_prompt_line,
     date_as_own_turns,
     template_dates_itself,
+    template_keeps_late_system_turns,
     template_system_turn,
+    template_writes_tools,
     replace_current_date_prompt_lines,
 )
 
@@ -7604,17 +7608,21 @@ def _date_gate_blocks(request: Any, include_api_key: bool) -> bool:
     return False
 
 
-def _local_chat_template(image: bool = False, tools: bool = False) -> Optional[str]:
-    """The template the loaded local model renders this chat with, if any."""
+def _local_chat_template(
+    image: bool = False,
+    tools: bool = False,
+    info: Optional[dict] = None,
+) -> Optional[str]:
+    """The template the loaded local model (or the in-process one *info* describes) renders this chat with."""
     try:
-        llama = get_llama_cpp_backend()
-        if llama.is_loaded:
+        llama = get_llama_cpp_backend() if info is None else None
+        if llama is not None and llama.is_loaded:
             template = llama.chat_template_override or llama.chat_template
         else:
-            from core.inference.orchestrator import peek_inference_backend
-
-            backend = peek_inference_backend()
-            info = (backend.models.get(backend.active_model_name) or {}) if backend else {}
+            if info is None:
+                from core.inference.orchestrator import peek_inference_backend
+                backend = peek_inference_backend()
+                info = (backend.models.get(backend.active_model_name) or {}) if backend else {}
             template_info = info.get("chat_template_info") or {}
             # an image or clip renders through the processor's template, as generation picks it.
             template = template_info.get("processor_template") if image else None
@@ -32746,7 +32754,8 @@ def _mark_chat_audio(payload, chat_messages: list) -> list:
     ]
     fresh = 1 + len(payload.extra_audio_base64 or ()) if payload.audio_base64 else 0
     if fresh and not clips:
-        return [{"role": "user", "content": [{"type": "audio"}] * fresh}]
+        late = [message for message in chat_messages if _is_system_turn(message)]
+        return [*late, {"role": "user", "content": [{"type": "audio"}] * fresh}]
     if fresh:
         clips[-1] += fresh
     marked, users = [], 0
@@ -33114,8 +33123,10 @@ def _extract_content_parts(
     structured: bool = False,
     *,
     keep_tool_images: bool = False,
+    keep_late_system: bool = False,
 ) -> tuple[str, list[dict], "Union[Optional[str], list[str]]"]:
-    """Splits messages into system text, chat turns and images: newest image base64, or every served image in document order when structured."""
+    """Splits messages into system text, chat turns and images: newest image base64, or every served image in document order when structured.
+    keep_late_system leaves system turns sent after the chat began among the chat turns."""
     system_parts: list[str] = []
     chat_messages: list[dict] = []
     latest_image_b64: Optional[str] = None
@@ -33123,14 +33134,19 @@ def _extract_content_parts(
     served_images: list[str] = []
 
     _resolved_tool_names = _mcp_resolve_tool_names(messages)
+    _hoisted_until = _leading_system_count(messages) if keep_late_system else len(messages)
     for _msg_index, msg in enumerate(messages):
         # ── System / developer messages → extract as system_prompt ────────
         if msg.role in ("system", "developer"):
-            if isinstance(msg.content, str):
-                system_parts.append(msg.content)
-            elif isinstance(msg.content, list):
+            system_text = msg.content
+            if isinstance(system_text, list):
                 # Unlikely but handle: join text parts
-                system_parts.append("\n".join(p.text for p in msg.content if p.type == "text"))
+                system_text = "\n".join(p.text for p in system_text if p.type == "text")
+            if _msg_index < _hoisted_until:
+                system_parts.append(system_text)
+            elif system_text:
+                late = {"role": "system", "content": system_text}
+                chat_messages.append({**late, "name": msg.name} if msg.name else late)
             continue
 
         # ── User / assistant messages ─────────────────────────
@@ -39366,6 +39382,29 @@ async def produce_openai_chat_completions(
                 system_prompt, chat_messages, _ = await _extract_content_parts_async(
                     payload.messages
                 )
+                if _has_late_system_turn(payload.messages):
+                    _, _late_turns, _ = await _extract_content_parts_async(
+                        payload.messages, keep_late_system = True
+                    )
+                    # Probed as the backend renders it: a text reply with tools or tool history keeps every turn.
+                    _rendered_turns = (
+                        _late_turns
+                        if _audio_tool_kwargs and not _speak
+                        else alternating_turns(
+                            _late_turns,
+                            keep_reasoning = bool(model_info.get("is_mlx")) and not _speak,
+                        )
+                    )
+                    _audio_lead = await asyncio.to_thread(
+                        _in_process_late_system_lead, payload, _rendered_turns, model_info, True
+                    )
+                    _leading = _leading_system_prompt(payload.messages)
+                    # With no leading prompt, the transcription default would go before the late turn.
+                    if _audio_lead is not None and (_leading or _speak or model_info.get("is_mlx")):
+                        system_prompt, chat_messages = _leading, _late_turns
+                    else:
+                        # Every clip joins the newest user turn, so joining turns moves none.
+                        chat_messages = _joined_user_turns(chat_messages, False)
                 # A spoken reply answers the question, so the transcription default does not apply;
                 # nor does it on MLX, whose reply answers with the caller's prompt as GGUF's does.
                 system_prompt = (
@@ -39998,10 +40037,23 @@ async def produce_openai_chat_completions(
         system_prompt, chat_messages, extracted_image_b64 = _extract_content_parts(
             payload.messages, keep_tool_images = True
         )
-    _hoisted_system_prompt = system_prompt
-    _keep_late_system = (
-        await _late_system_lead_async(payload.messages, llama_backend) if using_gguf else None
+    # What renders through the processor template; the MCP scan runs off-loop (12 MB envelope).
+    _renders_media = (
+        _request_has_attached_image(payload)
+        or _request_has_video(payload)
+        or (
+            _request_has_promotable_mcp_images(payload, exact = False)
+            and await asyncio.to_thread(_request_has_promotable_mcp_images, payload)
+        )
     )
+    _hoisted_system_prompt, _hoisted_turns = system_prompt, chat_messages
+    if using_gguf:
+        _keep_late_system = await _late_system_lead_async(payload.messages, llama_backend)
+    else:
+        _media_turns = _marks_media_turns(payload, model_info, _renders_media)
+        _keep_late_system, chat_messages, _hoisted_turns = await _place_in_process_turns(
+            payload, chat_messages, model_info, _media_turns, keep_tool_images = True
+        )
     if _keep_late_system is not None:
         system_prompt = _leading_system_prompt(payload.messages)
     if using_gguf and not _has_system_turn(payload.messages):
@@ -40016,21 +40068,14 @@ async def produce_openai_chat_completions(
         )
     # applied once so both backends inherit it, with or without tools, and never state it twice.
     _user_system_prompt = system_prompt
-    # What renders through the processor template; the MCP scan runs off-loop (12 MB envelope).
-    _renders_media = (
-        _request_has_attached_image(payload)
-        or _request_has_video(payload)
-        or (
-            _request_has_promotable_mcp_images(payload, exact = False)
-            and await asyncio.to_thread(_request_has_promotable_mcp_images, payload)
-        )
-    )
     _date_controls = _template_controls(payload)
     system_prompt = _apply_current_date_prompt(
         system_prompt, request, image = _renders_media, controls = _date_controls
     )
 
-    if not chat_messages and (using_gguf or not (payload.audio_base64 and _mlx_chat_hears_audio)):
+    if all(map(_is_system_turn, chat_messages)) and (
+        using_gguf or not (payload.audio_base64 and _mlx_chat_hears_audio)
+    ):
         raise _reject(400, "At least one non-system message is required.")
 
     # ── GGUF path: proxy to llama-server /v1/chat/completions ──
@@ -42076,10 +42121,18 @@ async def produce_openai_chat_completions(
         backend.models.get(backend.active_model_name, {}).get("engine")
     )
     if _serves_several_images(backend) and not _managed_images:
-        _, _msgs, _payloads = _extract_content_parts(
-            payload.messages, structured = True, keep_tool_images = True
+        _structured = functools.partial(
+            _extract_content_parts, payload.messages, structured = True, keep_tool_images = True
         )
+        _, _msgs, _payloads = _structured()
+        _loop_msgs = _msgs
         _legacy_distinct = _legacy_image_is_distinct(payload)
+        if _keep_late_system is not None:
+            _, _msgs, _ = _structured(keep_late_system = True)
+            if _legacy_distinct:
+                _serve_legacy_image_on_the_newest_turn(
+                    _loop_msgs, list(_payloads), payload.image_base64
+                )
         # A legacy image the messages do not carry joins the newest user turn, as GGUF splices it.
         if _legacy_distinct:
             _payloads = _serve_legacy_image_on_the_newest_turn(
@@ -42089,7 +42142,7 @@ async def produce_openai_chat_completions(
         if len(_payloads) > 1 and not _newest_turn_shows_more_images_than_it_sends(
             payload.messages, _legacy_distinct
         ):
-            chat_messages, served_images = _msgs, _payloads
+            chat_messages, served_images, _hoisted_turns = _msgs, _payloads, _loop_msgs
 
     # Decode image (from content parts OR legacy field)
     image_b64 = extracted_image_b64 or payload.image_base64
@@ -42227,6 +42280,7 @@ async def produce_openai_chat_completions(
     _sf_audios: list = []
     if _replayed_audio or payload.audio_base64:
         chat_messages = _mark_chat_audio(payload, chat_messages)
+        _hoisted_turns = _mark_chat_audio(payload, _hoisted_turns)
         _sf_clips = [part.input_audio.data for part in _studio_audio_replay_parts(payload)]
         if payload.audio_base64:
             _sf_clips += [payload.audio_base64, *(payload.extra_audio_base64 or ())]
@@ -42599,8 +42653,16 @@ async def produce_openai_chat_completions(
             payload = payload,
         )
 
+        # As on GGUF, the loop reads the last turn as the user's, so late system turns stay hoisted here.
+        if _keep_late_system is not None:
+            chat_messages, sf_mcp_images = await _promote_local_mcp_images_async(
+                _hoisted_turns,
+                vision = bool(_sf_model_info.get("is_vision")),
+                decode_cache = _sf_mcp_decode_cache,
+                caller_images = images or served_images,
+            )
         _sf_system_prompt = _apply_current_date_prompt(
-            _user_system_prompt,
+            _hoisted_system_prompt,
             request,
             include_api_key = True,
             template_default = False,
@@ -43378,6 +43440,7 @@ async def produce_openai_chat_completions(
             *(getattr(target, "chat_template", None) for target in _sf_chat_targets),
         )
     if _sf_client_tools:
+        _relayed = payload if _keep_late_system is not None else _system_turns_first(payload)
         # Re-derive from messages to keep tool history; fold system and developer into one system message; tool_choice none drops tools or markup leaks as prose
         _sf_tc = payload.tool_choice
         _sf_forced = None
@@ -43406,7 +43469,7 @@ async def produce_openai_chat_completions(
             # One pass over the conversation this renders, so markers and payloads stay in step.
             _sf_rebuilt, _sf_payloads = _conversation_with_image_markers(
                 _openai_messages_for_passthrough(
-                    payload, normalize_images = False, promote_mcp_images = False
+                    _relayed, normalize_images = False, promote_mcp_images = False
                 )
             )
             if _sf_audios:
@@ -43421,15 +43484,19 @@ async def produce_openai_chat_completions(
             gen_kwargs["images"] = await _decode_request_images(
                 backend, _sf_rebuilt_images, dict(zip(served_images, images)), reject = _reject
             )
-            gen_kwargs["messages"] = _set_or_prepend_system_message(
-                _structured_tool_history_for_local_template(_sf_rebuilt), _sf_client_system_prompt
+            gen_kwargs["messages"] = _place_in_process_system_prompt(
+                payload,
+                _structured_tool_history_for_local_template(_sf_rebuilt),
+                _sf_client_system_prompt,
+                _keep_late_system,
+                _media_turns,
             )
         else:
             # Promote after flattening, which drops images; keep one marker per batch in place or merged forward: a detached one breaks image limits and turn alternation
             _sf_flat = _structured_tool_history_for_local_template(
                 _flatten_content_parts_for_local_template(
                     _openai_messages_for_passthrough(
-                        payload, normalize_images = False, promote_mcp_images = False
+                        _relayed, normalize_images = False, promote_mcp_images = False
                     )
                 )
             )
@@ -43443,8 +43510,8 @@ async def produce_openai_chat_completions(
                 trim_mcp_image_turns(
                     _sf_rebuilt, _sf_rebuilt_images, limit = _MCP_MAX_TOTAL_MODEL_IMAGES - 1
                 )
-            gen_kwargs["messages"] = _set_or_prepend_system_message(
-                _sf_rebuilt, _sf_client_system_prompt
+            gen_kwargs["messages"] = _place_in_process_system_prompt(
+                payload, _sf_rebuilt, _sf_client_system_prompt, _keep_late_system, _media_turns
             )
             gen_kwargs["images"] = _sf_rebuilt_images or None
         # Mark the image owner turn so newest-user scans cannot move an older picture; no part lists for text-template renders; not when pictures were replayed
@@ -51490,7 +51557,7 @@ async def _mlx_count_chat_tokens(
     # Use the completion's own helper; rebuilding the prompt here would price one nobody sends.
     system_prompt, messages, _image = await _extract_content_parts_async(payload.messages)
     # Once for both non-GGUF backends; only with a request, since requestless mode injects the date.
-    _user_system_prompt = system_prompt
+    _user_system_prompt = _hoisted_system_prompt = system_prompt
     # Attachment, clip or promoted MCP picture selects the processor template; checked off-loop (12 MB).
     _renders_media = (
         _request_has_attached_image(payload)
@@ -51500,6 +51567,12 @@ async def _mlx_count_chat_tokens(
             and await asyncio.to_thread(_request_has_promotable_mcp_images, payload)
         )
     )
+    _media_turns = _marks_media_turns(payload, entry, _renders_media)
+    _keep_late_system, messages, _hoisted_turns = await _place_in_process_turns(
+        payload, messages, entry, _media_turns
+    )
+    if _keep_late_system is not None:
+        _user_system_prompt = system_prompt = _leading_system_prompt(payload.messages)
     _date_controls = _template_controls(payload)
     if request is not None:
         system_prompt = _apply_current_date_prompt(
@@ -51635,11 +51708,12 @@ async def _mlx_count_chat_tokens(
             ] or None
         else:
             _tools_to_use = payload.tools or None
+        _relayed = payload if _keep_late_system is not None else _system_turns_first(payload)
         messages = await _promote_mcp_history_images_async(
             _structured_tool_history_for_local_template(
                 _flatten_content_parts_for_local_template(
                     _openai_messages_for_passthrough(
-                        payload, normalize_images = False, promote_mcp_images = False
+                        _relayed, normalize_images = False, promote_mcp_images = False
                     )
                 )
             ),
@@ -51654,9 +51728,13 @@ async def _mlx_count_chat_tokens(
                 tools = bool(_tools_to_use),
                 controls = _date_controls,
             )
-        messages = _set_or_prepend_system_message(messages, _client_system_prompt)
+        messages = _place_in_process_system_prompt(
+            payload, messages, _client_system_prompt, _keep_late_system, _media_turns
+        )
         system_prompt = ""
     elif _tools_to_use:
+        # As generation: the tool loop keeps late system turns hoisted.
+        system_prompt, messages = _hoisted_system_prompt, _hoisted_turns
         # A pending turn makes the loop splice in RAG retrieval this cannot see; 'ask' without a
         # bypass holds retrieval behind the confirm gate, so the count stands there.
         _asks_first = (
@@ -51701,7 +51779,7 @@ async def _mlx_count_chat_tokens(
         # Tool-loop completion passes include_api_key; the plain call must match or the count runs short.
         if request is not None:
             system_prompt = _apply_current_date_prompt(
-                _user_system_prompt,
+                _hoisted_system_prompt,
                 request,
                 include_api_key = True,
                 template_default = False,
@@ -53388,6 +53466,95 @@ async def _late_system_lead_async(messages, llama_backend) -> Optional[int]:
     if not _has_late_system_turn(messages):
         return None
     return await asyncio.to_thread(_late_system_lead, messages, llama_backend)
+
+
+def _in_process_late_system_lead(
+    payload, turns: list[dict], info: dict, media: bool
+) -> Optional[int]:
+    """:func:`_late_system_lead` for an MLX or transformers model. The worker cannot be asked while it generates,
+    so every template this request may render through is probed here, with the order of its in-place *turns*."""
+    template_info = info.get("chat_template_info") or {}
+    roles = tuple(
+        "call" if turn.get("tool_calls") else turn["role"]
+        for turn in turns
+        if turn["role"] != "assistant"
+        or any(map(turn.get, ("tool_calls", "content", "reasoning_content")))
+    )
+    if ("system", "tool") in zip(roles, roles[1:]):
+        # Results are put in call order only next to their call, and many templates pair them by position.
+        return None
+    processor = bool(template_info.get("processor_template"))
+    # Probed at load without tool turns, so a chat with some is not known to keep its order.
+    tool_turns = bool({"call", "tool"} & set(roles))
+    renderer = template_info.get("renderer_late_system") and not tool_turns
+    # A count request declares no tool_choice.
+    catalog = payload.tools if getattr(payload, "tool_choice", None) != "none" else None
+    bodies = set()
+    for tools in {False, tool_turns or bool(catalog)}:
+        served = _local_chat_template(media, tools, info)
+        bodies.add((served, tools, media and processor))
+        if processor and info.get("is_mlx"):
+            # An MLX vision model renders its text turns through the processor too.
+            bodies.add((_local_chat_template(True, tools, info), tools, media))
+        if (
+            tools
+            and catalog
+            and template_info.get("template")
+            and not template_writes_tools(served, roles, catalog)
+        ):
+            # Serves the turn when an override drops the tools.
+            shipped = {"chat_template_info": {"template": template_info.get("template")}}
+            bodies.add((_local_chat_template(False, True, shipped), True, False))
+    kept = all(
+        template_keeps_late_system_turns(template, roles, tools, parts) if template else renderer
+        for template, tools, parts in bodies
+    )
+    return _leading_system_count(payload.messages) if kept else None
+
+
+def _marks_media_turns(payload, info: dict, pictures: bool) -> bool:
+    """Whether the backend marks media in the turns; a model that cannot see drops a tool's picture."""
+    clips = getattr(payload, "audio_base64", None) or _studio_audio_replay_parts(payload)
+    return bool(clips or (pictures and info.get("is_vision")))
+
+
+async def _place_in_process_turns(
+    payload, hoisted: list[dict], info: dict, media: bool, **extract
+) -> tuple[Optional[int], list[dict], list[dict]]:
+    """The leading system count and the chat turns with late system turns in place, or None and the *hoisted* turns;
+    then the hoisted turns, for the tool loop."""
+    if not _has_late_system_turn(payload.messages) or is_managed_engine(info.get("engine")):
+        return None, hoisted, hoisted
+    _, turns, _ = await _extract_content_parts_async(
+        payload.messages, keep_late_system = True, **extract
+    )
+    lead = await asyncio.to_thread(_in_process_late_system_lead, payload, turns, info, media)
+    hoisted = _joined_user_turns(hoisted, media)
+    return lead, hoisted if lead is None else turns, hoisted
+
+
+def _joined_user_turns(turns: list[dict], media: bool) -> list[dict]:
+    """Strict templates refuse the two user turns a hoisted system turn stood between. The backend joins those
+    with media itself, once their position has marked them."""
+    return turns if media else _coalesce_consecutive_user_turns(turns)
+
+
+def _system_turns_first(payload):
+    """*payload* as if its system turns had all been sent first."""
+    ordered = sorted(payload.messages, key = lambda m: m.role not in ("system", "developer"))
+    return payload.model_copy(update = {"messages": ordered})
+
+
+def _place_in_process_system_prompt(
+    payload, messages: list[dict], system_prompt: str, lead: Optional[int], media: bool
+) -> list[dict]:
+    placed = _place_system_prompt(messages, system_prompt, lead)
+    if not _has_late_system_turn(payload.messages):
+        return placed
+    if lead is None:
+        return _joined_user_turns(placed, media)
+    # An empty late turn was left out of the probe, and a strict template refuses it.
+    return [m for m in placed if not _is_system_turn(m) or content_to_text(m.get("content"))]
 
 
 def _leading_system_prompt(messages) -> str:
