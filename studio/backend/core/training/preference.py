@@ -10,7 +10,7 @@ import math
 import re
 from contextlib import contextmanager
 from os.path import commonprefix
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from .grpo import (
     _TOOL_FIELDS,
@@ -683,6 +683,24 @@ def fit_rows_with_tools(
 def skipped_rows(dataset, mapped, method: str, columns: dict) -> int:
     per_row = 2 if method == "kto" and "completion" not in columns else 1
     return len(dataset) - len(mapped) // per_row
+
+
+def prepare_pairs(
+    dataset,
+    preference: dict,
+    *,
+    warn: Callable[[str], None],
+    stopped: Callable[[], bool] = lambda: False,
+) -> Optional[tuple]:
+    """(rows, which columns were used) for a run, or None once stopped."""
+    method = preference.get("method")
+    mapped, columns = build_preference_dataset(dataset, method, preference)
+    if stopped():
+        return None
+    skipped = skipped_rows(dataset, mapped, method, columns)
+    if skipped:
+        warn(f"Skipped {skipped:,} of {len(dataset):,} rows: the prompt or a response is empty.")
+    return mapped, ", ".join(f"{role} column '{col}'" for role, col in columns.items() if col)
 
 
 def preference_config_kwargs(
