@@ -2008,6 +2008,8 @@ if _IS_MLX:
     }
     # Defaults a TRL config sets apart from the others.
     _MLX_TRL_STEM_DEFAULTS = {
+        # Not TRL's max_completion_length=2048, which a vLLM server's context bounds.
+        "AsyncGRPO": {"logging_steps": 1},
         "OnlineDPO": {"learning_rate": 5e-7},
     }
     # What HfArgumentParser needs where zoo's own annotation is missing, too narrow or refused.
@@ -2256,6 +2258,35 @@ if _IS_MLX:
             True,
         ),
         (
+            "AsyncGRPO",
+            "MLXAsyncGRPOTrainer",
+            "MLXAsyncGRPOConfig",
+            (
+                "model",
+                "reward_funcs",
+                "args",
+                "train_dataset",
+                "processing_class",
+                "callbacks",
+                "optimizers",
+                "peft_config",
+                "tools",
+                "environment_factory",
+            ),
+            # CUDA Unsloth's loss options reach the MLX trainer, which honours or refuses each.
+            (
+                "reward_funcs",
+                "tools",
+                "environment_factory",
+                "unsloth_ga_token_mean",
+                "importance_sampling_mask",
+                "unsloth_sampler_kl_coef",
+                "unsloth_sampler_kl_estimator",
+                "unsloth_topr",
+            ),
+            True,
+        ),
+        (
             # TRL kept it top-level through 0.28, with judge fourth; its rollouts follow GRPO's prompt order.
             "OnlineDPO",
             "MLXOnlineDPOTrainer",
@@ -2402,23 +2433,37 @@ if _IS_MLX:
     )
 
     # trl.experimental packages holding a mapped trainer: TRL moved Online DPO there, and later dropped its
-    # judge argument.
-    _MLX_TRL_EXPERIMENTAL_TRAINERS = {"online_dpo": "OnlineDPO"}
+    # judge argument, and keeps AsyncGRPO's old import path there.
+    _MLX_TRL_EXPERIMENTAL_TRAINERS = {"online_dpo": "OnlineDPO", "async_grpo": "AsyncGRPO"}
 
-    def _trl_init_positional_names(path, class_name):
-        # Parsed, not imported: the real trainer module pulls torch.
+    def _trl_source_body(path):
+        # Parsed, not imported: TRL's real modules pull torch.
         try:
             with open(path, encoding = "utf-8") as file:
-                tree = _ast.parse(file.read())
+                return _ast.parse(file.read()).body
         except (OSError, SyntaxError, ValueError):
-            return None
-        for node in tree.body:
+            return []
+
+    def _trl_init_positional_names(path, class_name):
+        for node in _trl_source_body(path):
             if isinstance(node, _ast.ClassDef) and node.name == class_name:
                 for item in node.body:
                     if isinstance(item, _ast.FunctionDef) and item.name == "__init__":
                         names = [arg.arg for arg in (*item.args.posonlyargs, *item.args.args)]
                         return tuple(names[1:]) or None
         return None
+
+    def _trl_package_all(path):
+        """The names a star import takes from TRL's package."""
+        for node in _trl_source_body(path):
+            if isinstance(node, _ast.Assign) and any(
+                isinstance(target, _ast.Name) and target.id == "__all__" for target in node.targets
+            ):
+                try:
+                    return [name for name in _ast.literal_eval(node.value) if isinstance(name, str)]
+                except ValueError:
+                    return []
+        return []
 
     def _trl_original_attribute(name, path, attribute):
         """A name TRL's module has and the MLX one lacks, from TRL's own source."""
@@ -2484,8 +2529,11 @@ if _IS_MLX:
                     trainer.__name__, (trainer,), {"_unsloth_mlx_positional_kwargs": positional}
                 )
             exports = {f"{stem}Trainer": trainer, f"{stem}Config": config}
+            names = dict.fromkeys(
+                (*_trl_package_all(os.path.join(directory, "__init__.py")), *exports)
+            )
             for suffix, file, served in (
-                ("", "__init__", {**exports, "__all__": list(exports)}),
+                ("", "__init__", {**exports, "__all__": list(names)}),
                 (f".{package}_trainer", f"{package}_trainer", exports),
                 (f".{package}_config", f"{package}_config", {f"{stem}Config": config}),
             ):

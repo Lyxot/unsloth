@@ -334,6 +334,15 @@ assert isinstance(od, zoo.MLXOnlineDPOTrainer) and od.judge is judge and od.ref_
 assert (od.args.learning_rate, od.args.beta, od.args.dataset_order) == (5e-7, 0.1, "default")
 assert trl.OnlineDPOTrainer(model=model, reward_funcs=[reward], args=trl.OnlineDPOConfig(max_steps=1, max_new_tokens=8), train_dataset=[]).reward_funcs == [reward]
 assert trl.OnlineDPOTrainer(model=model, reward_funcs=[reward], args=od.args, train_dataset=[], beta=0.2).args.beta == 0.2
+a_cfg = trl.AsyncGRPOConfig(output_dir="o", num_generations=2, per_device_train_batch_size=2)
+assert (a_cfg.logging_steps, a_cfg.max_completion_length, a_cfg.learning_rate, a_cfg.lr_scheduler_type) == (1, 256, 1e-6, "constant")
+default_context = nn.Linear(1, 1)
+default_context.max_seq_length = 2048  # the MLX loader's default
+a = trl.AsyncGRPOTrainer(default_context, [reward], trl.AsyncGRPOConfig(max_steps=1, num_generations=2, per_device_train_batch_size=2), [], tok)
+assert isinstance(a, zoo.MLXAsyncGRPOTrainer) and a.reward_funcs == [reward] and a.tokenizer is tok
+refused(lambda: trl.AsyncGRPOTrainer(model, [reward], a.args, [], tok, None, None, None, [len]), "tool calling", kind=ValueError)
+assert not trl.AsyncGRPOTrainer(default_context, [reward], a.args, [], tok, unsloth_ga_token_mean=False, unsloth_sampler_kl_coef=0.0)._ga_token_mean
+refused(lambda: trl.AsyncGRPOTrainer(default_context, [reward], a.args, [], tok, importance_sampling_mask=True), "importance_sampling_mask", kind=ValueError)
 
 # Trainer-level overrides are normalized like config arguments.
 o_cfg = trl.DPOConfig(max_steps=100, warmup_ratio=0.1)
@@ -444,7 +453,7 @@ refused(lambda: trl.DPOConfig(output_dir="o", f_divergence_type="alpha_divergenc
 @_needs_real_mlx
 @pytest.mark.parametrize("imported_first", [False, True])
 def test_trl_experimental_paths_serve_the_mlx_trainers(imported_first):
-    # A newer TRL's layout: Online DPO under trl.experimental, without judge.
+    # A newer TRL's layout: Online DPO under trl.experimental, without judge, and AsyncGRPO's old path.
     _run_shim_probe(
         """
 import trl.experimental.online_dpo as package
@@ -462,12 +471,24 @@ assert trl.OnlineDPOTrainer(model, None, None, judge, od.args, None, []).judge i
 assert ("ONLINE_DPO_RAN" in os.environ) == IMPORTED_FIRST  # MLX's stands in for TRL's modules and their torch imports
 from trl.experimental.online_dpo.online_dpo_trainer import RewardFunc, OnlineDPOTrainer as again  # TRL's own other name
 assert RewardFunc == 3 and again is OnlineDPOTrainer and os.environ["ONLINE_DPO_RAN"] == "1"
+from trl.experimental.async_grpo import AsyncGRPOConfig, AsyncGRPOTrainer
+from trl.experimental.async_grpo.async_grpo_config import AsyncGRPOConfig as module_config  # TRL 1.13's layout
+from trl.experimental.async_grpo.async_grpo_trainer import AsyncGRPOTrainer as module_trainer
+assert AsyncGRPOConfig is module_config is trl.AsyncGRPOConfig and AsyncGRPOTrainer is module_trainer
+a = AsyncGRPOTrainer(model, [reward], AsyncGRPOConfig(max_steps=1, num_generations=2, per_device_train_batch_size=2, max_completion_length=8), [], None, tok)
+assert isinstance(a, zoo.MLXAsyncGRPOTrainer) and a.tokenizer is tok  # that trainer's own order: eval_dataset fifth
+assert ("ASYNC_GRPO_RAN" in os.environ) == IMPORTED_FIRST
+from trl.experimental.async_grpo import *  # TRL's own __all__; a name MLX lacks comes from TRL's source
+assert Rollout == 1 and os.environ["ASYNC_GRPO_RAN"] == "1" and issubclass(AsyncGRPOTrainer, trl.AsyncGRPOTrainer)
 """,
         before_unsloth = (
             "import os, tempfile, trl\n"
             "root = tempfile.mkdtemp()\n"
             "for rel, text in {'experimental/__init__.py': '', "
             "'experimental/online_dpo/__init__.py': 'from .online_dpo_trainer import OnlineDPOTrainer', "
+            '\'experimental/async_grpo/__init__.py\': \'import os\\nos.environ["ASYNC_GRPO_RAN"] = "1"\\nRollout = 1\\nAsyncGRPOConfig = AsyncGRPOTrainer = None\\n__all__ = ["AsyncGRPOTrainer", "Rollout"]\', '
+            "'experimental/async_grpo/async_grpo_config.py': 'AsyncGRPOConfig = None', 'experimental/async_grpo/async_grpo_trainer.py': "
+            "'class AsyncGRPOTrainer:\\n    def __init__(self, model, reward_funcs, args=None, train_dataset=None, eval_dataset=None, processing_class=None): pass', "
             "'experimental/online_dpo/harness.py': 'X = 2', 'experimental/online_dpo/online_dpo_config.py': 'OnlineDPOConfig = None', "
             "'experimental/online_dpo/online_dpo_trainer.py': "
             '\'import os\\nos.environ["ONLINE_DPO_RAN"] = "1"\\nRewardFunc = 3\\nclass OnlineDPOTrainer:\\n    def sync(self, judge): pass\\n    def __init__(self, model, ref_model=None, reward_funcs=None, args=None, '
@@ -477,7 +498,7 @@ assert RewardFunc == 3 and again is OnlineDPOTrainer and os.environ["ONLINE_DPO_
             "trl.__path__.insert(0, root)\n"
             f"IMPORTED_FIRST = {imported_first}\n"
             "if IMPORTED_FIRST:\n"
-            "    import trl.experimental.online_dpo.online_dpo_config\n"
+            "    import trl.experimental.async_grpo.async_grpo_config, trl.experimental.online_dpo.online_dpo_config\n"
         ),
     )
 
@@ -547,7 +568,7 @@ from transformers import HfArgumentParser
 def parsed(config, *flags):
     return HfArgumentParser(config).parse_args_into_dataclasses(args=["--output_dir", "o", *flags])[0]
 
-for stem, extra in (("DPO", {}), ("ORPO", {}), ("KTO", {}), ("CPO", {}), ("GRPO", {"num_generations": 2, "per_device_train_batch_size": 2}), ("OnlineDPO", {})):
+for stem, extra in (("DPO", {}), ("ORPO", {}), ("KTO", {}), ("CPO", {}), ("GRPO", {"num_generations": 2, "per_device_train_batch_size": 2}), ("OnlineDPO", {}), ("AsyncGRPO", {"num_generations": 2, "per_device_train_batch_size": 2})):
     config = getattr(trl, stem + "Config")
     flags = [text for key, value in extra.items() for text in ("--" + key, str(value))]
     built, direct = parsed(config, *flags), config(output_dir="o", **extra)
@@ -712,7 +733,7 @@ def test_trl_star_import_exposes_the_mappings_without_trl_installed():
 assert trl.__version__.endswith("unsloth-mlx"), trl.__version__
 namespace = {}
 exec("from trl import *", namespace)
-for stem in ("SFT", "DPO", "ORPO", "KTO", "GRPO", "CPO", "OnlineDPO"):
+for stem in ("SFT", "DPO", "ORPO", "KTO", "GRPO", "CPO", "OnlineDPO", "AsyncGRPO"):
     assert namespace[stem + "Trainer"] is getattr(trl, stem + "Trainer"), stem
     assert namespace[stem + "Config"] is getattr(trl, stem + "Config"), stem
 """,
