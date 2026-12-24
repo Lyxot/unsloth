@@ -392,7 +392,9 @@ if _IS_MLX:
     import dataclasses as _dataclasses
     from typing import Optional as _Optional
     import inspect as _inspect
+    import ast as _ast
     import importlib.machinery as _machinery
+    import importlib.util as _importlib_util
     import sys as _sys
     import types as _types
     import warnings as _warnings
@@ -2004,6 +2006,10 @@ if _IS_MLX:
         "DPO": ("0.29.0", {"max_prompt_length": None, "truncation_mode": "keep_start"}),
         "GRPO": ("1.10.0", {"max_completion_length": 512}),
     }
+    # Defaults a TRL config sets apart from the others.
+    _MLX_TRL_STEM_DEFAULTS = {
+        "OnlineDPO": {"learning_rate": 5e-7},
+    }
     # What HfArgumentParser needs where zoo's own annotation is missing, too narrow or refused.
     _MLX_TRL_CONFIG_TYPES = {
         "dataset_order": _Optional[str],
@@ -2115,11 +2121,13 @@ if _IS_MLX:
             super().__init__(**kwargs)
 
         def _unsloth_mlx_coerce_args(self, args, overrides):
-            if self.preference_kind == "grpo" and args is not None:
+            grpo_config = getattr(_mlx_zoo_trainer, "MLXGRPOConfig", ())
+            if issubclass(self._unsloth_mlx_config_class, grpo_config) and args is not None:
                 # Its config resolution is not idempotent, and TRL's fills in both batch knobs zoo requires one of.
                 if overrides or not isinstance(args, (self.config_class, dict, str, os.PathLike)):
+                    stem = self._unsloth_mlx_trainer_name[: -len("Trainer")]
                     raise NotImplementedError(
-                        "Unsloth MLX: set every GRPO option on a GRPOConfig built after "
+                        f"Unsloth MLX: set every {stem} option on a {stem}Config built after "
                         "`import unsloth`, not on an existing config or the trainer."
                     )
             if isinstance(args, self.config_class) and not overrides:
@@ -2248,6 +2256,40 @@ if _IS_MLX:
             True,
         ),
         (
+            # TRL kept it top-level through 0.28, with judge fourth; its rollouts follow GRPO's prompt order.
+            "OnlineDPO",
+            "MLXOnlineDPOTrainer",
+            "MLXOnlineDPOConfig",
+            (
+                "model",
+                "ref_model",
+                "reward_funcs",
+                "judge",
+                "args",
+                "data_collator",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "reward_processing_classes",
+                "peft_config",
+                "compute_metrics",
+                "callbacks",
+                "optimizers",
+                "preprocess_logits_for_metrics",
+                "reward_model",
+                "reward_processing_class",
+            ),
+            (
+                "ref_model",
+                "reward_funcs",
+                "judge",
+                "reward_processing_classes",
+                "reward_model",
+                "reward_processing_class",
+            ),
+            True,
+        ),
+        (
             "CPO",
             "MLXCPOTrainer",
             "MLXCPOConfig",
@@ -2272,7 +2314,7 @@ if _IS_MLX:
 
     def _mlx_trl_config_fields(stem, zoo_config):
         zoo_fields = {field.name: field for field in _dataclasses.fields(zoo_config)}
-        defaults = dict(_MLX_TRL_CONFIG_DEFAULTS)
+        defaults = {**_MLX_TRL_CONFIG_DEFAULTS, **_MLX_TRL_STEM_DEFAULTS.get(stem, {})}
         if stem in _MLX_TRL_VERSIONED_DEFAULTS:
             since, changed = _MLX_TRL_VERSIONED_DEFAULTS[stem]
             # Read the install, not trl.__version__: touching the module can pull torch.
@@ -2359,6 +2401,107 @@ if _IS_MLX:
         raw_trl_all as _raw_trl_all,
     )
 
+    # trl.experimental packages holding a mapped trainer: TRL moved Online DPO there, and later dropped its
+    # judge argument.
+    _MLX_TRL_EXPERIMENTAL_TRAINERS = {"online_dpo": "OnlineDPO"}
+
+    def _trl_init_positional_names(path, class_name):
+        # Parsed, not imported: the real trainer module pulls torch.
+        try:
+            with open(path, encoding = "utf-8") as file:
+                tree = _ast.parse(file.read())
+        except (OSError, SyntaxError, ValueError):
+            return None
+        for node in tree.body:
+            if isinstance(node, _ast.ClassDef) and node.name == class_name:
+                for item in node.body:
+                    if isinstance(item, _ast.FunctionDef) and item.name == "__init__":
+                        names = [arg.arg for arg in (*item.args.posonlyargs, *item.args.args)]
+                        return tuple(names[1:]) or None
+        return None
+
+    def _trl_original_attribute(name, path, attribute):
+        """A name TRL's module has and the MLX one lacks, from TRL's own source."""
+        if attribute.startswith("__"):
+            raise AttributeError(attribute)
+        loaded = _trl_original_attribute.loaded
+        if name not in loaded:
+            spec = _importlib_util.spec_from_file_location(name, path)
+            loaded[name] = _importlib_util.module_from_spec(spec)
+            try:
+                spec.loader.exec_module(loaded[name])
+            except BaseException:
+                del loaded[name]
+                raise
+        try:
+            return getattr(loaded[name], attribute)
+        except AttributeError:
+            raise AttributeError(f"module {name!r} has no attribute {attribute!r}") from None
+
+    _trl_original_attribute.loaded = {}
+
+    class _MLXTRLExperimentalFinder:
+        """Serves the MLX trainers at the trl.experimental paths TRL has them; TRL's other names and submodules stay."""
+
+        def __init__(self, modules):
+            self.modules = modules
+
+        def find_spec(
+            self,
+            name,
+            path = None,
+            target = None,
+        ):
+            if name in self.modules:
+                source, _exports = self.modules[name]
+                spec = _machinery.ModuleSpec(name, self)
+                if os.path.basename(source) == "__init__.py":
+                    spec.submodule_search_locations = [os.path.dirname(source)]
+                return spec
+
+        def create_module(self, spec):
+            return None
+
+        def exec_module(self, module):
+            name = module.__name__
+            source, exports = self.modules[name]
+            vars(module).update(exports)
+            module.__getattr__ = lambda attribute: _trl_original_attribute(name, source, attribute)
+
+    def _install_mlx_trl_experimental_shim(trl_module, mapped):
+        root = next(iter(getattr(trl_module, "__path__", ())), None)
+        modules = {}
+        for package, stem in _MLX_TRL_EXPERIMENTAL_TRAINERS.items():
+            directory = os.path.join(root or "", "experimental", package)
+            trainer, config = mapped.get(f"{stem}Trainer"), mapped.get(f"{stem}Config")
+            if root is None or trainer is None:
+                continue
+            positional = _trl_init_positional_names(
+                os.path.join(directory, f"{package}_trainer.py"), f"{stem}Trainer"
+            )
+            if positional is not None and positional != trainer._unsloth_mlx_positional_kwargs:
+                trainer = type(
+                    trainer.__name__, (trainer,), {"_unsloth_mlx_positional_kwargs": positional}
+                )
+            exports = {f"{stem}Trainer": trainer, f"{stem}Config": config}
+            for suffix, file, served in (
+                ("", "__init__", {**exports, "__all__": list(exports)}),
+                (f".{package}_trainer", f"{package}_trainer", exports),
+                (f".{package}_config", f"{package}_config", {f"{stem}Config": config}),
+            ):
+                source = os.path.join(directory, f"{file}.py")
+                if os.path.isfile(source):
+                    modules[f"trl.experimental.{package}{suffix}"] = (source, served)
+        # Already imported (before unsloth): rebind what they hold.
+        for name, (_source, served) in modules.items():
+            if name in _sys.modules:
+                vars(_sys.modules[name]).update(served)
+        _sys.meta_path[:] = [
+            finder for finder in _sys.meta_path if not isinstance(finder, _MLXTRLExperimentalFinder)
+        ]
+        if modules:
+            _sys.meta_path.insert(0, _MLXTRLExperimentalFinder(modules))
+
     def _install_mlx_trl_sft_shim():
         """Install MLX-backed TRL SFT shims without replacing the TRL module."""
         _trl = _sys.modules.get("trl")
@@ -2377,6 +2520,7 @@ if _IS_MLX:
         _mapped.update(_build_mlx_trl_policy_trainers())
         for _name, _shim in _mapped.items():
             setattr(_trl, _name, _shim)
+        _install_mlx_trl_experimental_shim(_trl, _mapped)
         _mlx_trl_mapped_names.update(_mapped)
         _supported = sorted(
             _name[: -len("Trainer")] for _name in _mapped if _name.endswith("Trainer")

@@ -328,6 +328,12 @@ g_cfg = trl.GRPOConfig(max_steps=1, num_generations=2, per_device_train_batch_si
 g = trl.GRPOTrainer(model, [reward], g_cfg, [], None, tok)
 assert g.reward_funcs == [reward] and g.args.dataset_order == "default"
 refused(lambda: trl.GRPOTrainer(model, [reward], g_cfg, [], None, tok, beta=0.5), "GRPOConfig")
+judge = type("Judge", (), {"judge": lambda self, prompts, pairs: [0] * len(pairs)})()
+od = trl.OnlineDPOTrainer(model, ref, None, judge, trl.OnlineDPOConfig(max_steps=1, max_new_tokens=8), None, [], None, tok)
+assert isinstance(od, zoo.MLXOnlineDPOTrainer) and od.judge is judge and od.ref_model is ref and od.tokenizer is tok
+assert (od.args.learning_rate, od.args.beta, od.args.dataset_order) == (5e-7, 0.1, "default")
+assert trl.OnlineDPOTrainer(model=model, reward_funcs=[reward], args=trl.OnlineDPOConfig(max_steps=1, max_new_tokens=8), train_dataset=[]).reward_funcs == [reward]
+assert trl.OnlineDPOTrainer(model=model, reward_funcs=[reward], args=od.args, train_dataset=[], beta=0.2).args.beta == 0.2
 
 # Trainer-level overrides are normalized like config arguments.
 o_cfg = trl.DPOConfig(max_steps=100, warmup_ratio=0.1)
@@ -436,6 +442,47 @@ refused(lambda: trl.DPOConfig(output_dir="o", f_divergence_type="alpha_divergenc
 
 
 @_needs_real_mlx
+@pytest.mark.parametrize("imported_first", [False, True])
+def test_trl_experimental_paths_serve_the_mlx_trainers(imported_first):
+    # A newer TRL's layout: Online DPO under trl.experimental, without judge.
+    _run_shim_probe(
+        """
+import trl.experimental.online_dpo as package
+from trl.experimental.online_dpo import OnlineDPOConfig, OnlineDPOTrainer
+from trl.experimental.online_dpo.online_dpo_trainer import OnlineDPOTrainer as module_trainer
+from trl.experimental.online_dpo.online_dpo_config import OnlineDPOConfig as module_config
+from trl.experimental.online_dpo.harness import X
+assert package.__all__ == ["OnlineDPOTrainer", "OnlineDPOConfig"] and module_trainer is OnlineDPOTrainer and X == 2
+assert OnlineDPOConfig is module_config is trl.OnlineDPOConfig and issubclass(OnlineDPOTrainer, trl.OnlineDPOTrainer)
+reward = lambda completions, **_: [0.0] * len(completions)
+od = OnlineDPOTrainer(model, None, [reward], OnlineDPOConfig(max_steps=1, max_new_tokens=8), None, [], None, tok)
+assert isinstance(od, zoo.MLXOnlineDPOTrainer) and od.reward_funcs == [reward] and od.tokenizer is tok
+judge = type("Judge", (), {"judge": lambda self, prompts, pairs: [0] * len(pairs)})()
+assert trl.OnlineDPOTrainer(model, None, None, judge, od.args, None, []).judge is judge  # the top-level name keeps judge
+assert ("ONLINE_DPO_RAN" in os.environ) == IMPORTED_FIRST  # MLX's stands in for TRL's modules and their torch imports
+from trl.experimental.online_dpo.online_dpo_trainer import RewardFunc, OnlineDPOTrainer as again  # TRL's own other name
+assert RewardFunc == 3 and again is OnlineDPOTrainer and os.environ["ONLINE_DPO_RAN"] == "1"
+""",
+        before_unsloth = (
+            "import os, tempfile, trl\n"
+            "root = tempfile.mkdtemp()\n"
+            "for rel, text in {'experimental/__init__.py': '', "
+            "'experimental/online_dpo/__init__.py': 'from .online_dpo_trainer import OnlineDPOTrainer', "
+            "'experimental/online_dpo/harness.py': 'X = 2', 'experimental/online_dpo/online_dpo_config.py': 'OnlineDPOConfig = None', "
+            "'experimental/online_dpo/online_dpo_trainer.py': "
+            '\'import os\\nos.environ["ONLINE_DPO_RAN"] = "1"\\nRewardFunc = 3\\nclass OnlineDPOTrainer:\\n    def sync(self, judge): pass\\n    def __init__(self, model, ref_model=None, reward_funcs=None, args=None, '
+            "data_collator=None, train_dataset=None, eval_dataset=None, processing_class=None): pass\\n'}.items():\n"
+            "    os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)\n"
+            "    open(os.path.join(root, rel), 'w').write(text)\n"
+            "trl.__path__.insert(0, root)\n"
+            f"IMPORTED_FIRST = {imported_first}\n"
+            "if IMPORTED_FIRST:\n"
+            "    import trl.experimental.online_dpo.online_dpo_config\n"
+        ),
+    )
+
+
+@_needs_real_mlx
 def test_trl_config_defaults_match_trl():
     _run_shim_probe("""
 assert trl.SFTConfig(output_dir="o", eval_strategy="steps").eval_steps == 10
@@ -459,6 +506,7 @@ assert trl.DPOConfig(output_dir="o", max_prompt_length=64).max_prompt_length == 
 grpo = trl.GRPOConfig(output_dir="o", num_generations=2, per_device_train_batch_size=2)
 assert grpo.max_completion_length == (512 if Version(trl.__version__) >= Version("1.10.0") else 256)
 assert grpo.loss_type == "dapo"
+assert trl.OnlineDPOConfig(output_dir="o").learning_rate == 5e-7
 assert trl.KTOConfig(output_dir="o").loss_type == "kto"
 assert trl.CPOConfig(output_dir="o").loss_type == "sigmoid"
 assert trl.SFTConfig(output_dir="o").loss_type == "nll"
@@ -499,7 +547,7 @@ from transformers import HfArgumentParser
 def parsed(config, *flags):
     return HfArgumentParser(config).parse_args_into_dataclasses(args=["--output_dir", "o", *flags])[0]
 
-for stem, extra in (("DPO", {}), ("ORPO", {}), ("KTO", {}), ("CPO", {}), ("GRPO", {"num_generations": 2, "per_device_train_batch_size": 2})):
+for stem, extra in (("DPO", {}), ("ORPO", {}), ("KTO", {}), ("CPO", {}), ("GRPO", {"num_generations": 2, "per_device_train_batch_size": 2}), ("OnlineDPO", {})):
     config = getattr(trl, stem + "Config")
     flags = [text for key, value in extra.items() for text in ("--" + key, str(value))]
     built, direct = parsed(config, *flags), config(output_dir="o", **extra)
@@ -637,6 +685,8 @@ for stem, real in RealConfigs.items():
     config = getattr(trl, stem + "Config")
     assert isinstance(unsloth._coerce_mlx_training_args(real(output_dir="o"), None, config), config), stem
 refused(lambda: trl.GRPOTrainer(model, [print], RealGRPO(output_dir="o"), [], None, tok), "GRPOConfig")
+if "OnlineDPO" in RealConfigs:  # its config resolves idempotently, unlike GRPO's
+    assert trl.OnlineDPOTrainer(model=model, reward_funcs=[print], args=RealConfigs["OnlineDPO"](output_dir="o", max_new_tokens=8, beta=[0.3]), train_dataset=[]).args.beta == 0.3
 
 class RefusesBf16(RealDPO):
     def __post_init__(self):
@@ -650,7 +700,7 @@ assert trl.DPOTrainer(model=model, args=RefusesBf16(output_dir="o", bf16=False),
             "def cpu(c): return dataclasses.make_dataclass(c.__name__, [('bf16', bool, False)], bases=(c,))\n"
             "RealDPO = cpu(trl.DPOConfig)\n"
             "RealGRPO = cpu(trl.GRPOConfig)\n"
-            "RealConfigs = {s: cpu(getattr(trl, s + 'Config')) for s in ('ORPO', 'KTO', 'CPO') if hasattr(trl, s + 'Config')}\n"
+            "RealConfigs = {s: cpu(getattr(trl, s + 'Config')) for s in ('ORPO', 'KTO', 'CPO', 'OnlineDPO') if hasattr(trl, s + 'Config')}\n"
         ),
     )
 
@@ -662,7 +712,7 @@ def test_trl_star_import_exposes_the_mappings_without_trl_installed():
 assert trl.__version__.endswith("unsloth-mlx"), trl.__version__
 namespace = {}
 exec("from trl import *", namespace)
-for stem in ("SFT", "DPO", "ORPO", "KTO", "GRPO", "CPO"):
+for stem in ("SFT", "DPO", "ORPO", "KTO", "GRPO", "CPO", "OnlineDPO"):
     assert namespace[stem + "Trainer"] is getattr(trl, stem + "Trainer"), stem
     assert namespace[stem + "Config"] is getattr(trl, stem + "Config"), stem
 """,
