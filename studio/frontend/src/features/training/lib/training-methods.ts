@@ -98,14 +98,12 @@ export function parseBackendTrainingMethod(
   return "full";
 }
 
-/** GRPO phase 1: text models on a CUDA / ROCm GPU (no MLX, embedding, decision, vision or audio models). */
+/** GRPO phase 1: text models on a GPU or Apple Silicon (no embedding, decision, vision or audio models). */
 export function isGrpoSupported(
   modelType: ModelType | null | undefined,
-  deviceType?: string,
   flags: { isVisionModel?: boolean; isAudioModel?: boolean; isEmbeddingModel?: boolean } = {},
 ): boolean {
   return (
-    deviceType !== "mac" &&
     (modelType === "text" || modelType == null) &&
     !flags.isVisionModel &&
     !flags.isAudioModel &&
@@ -113,7 +111,7 @@ export function isGrpoSupported(
   );
 }
 
-/** DPO / ORPO / KTO in Studio: the same text-only GPU scope as GRPO. */
+/** DPO / ORPO / KTO in Studio: the same text-only scope as GRPO. */
 export const isPreferenceSupported = isGrpoSupported;
 
 export function isPreferenceMethod(value: unknown): value is PreferenceMethod {

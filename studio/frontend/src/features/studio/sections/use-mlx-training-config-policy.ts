@@ -8,10 +8,11 @@ import { useShallow } from "zustand/react/shallow";
 
 export function useMlxTrainingConfigPolicy(): void {
   const isMac = usePlatformStore((state) => state.deviceType === "mac");
-  const { loraVariant, packing } = useTrainingConfigStore(
+  const { loraVariant, packing, useVllm } = useTrainingConfigStore(
     useShallow((state) => ({
       loraVariant: state.loraVariant,
       packing: state.packing,
+      useVllm: state.grpo.useVllm,
     })),
   );
 
@@ -27,4 +28,13 @@ export function useMlxTrainingConfigPolicy(): void {
       useTrainingConfigStore.setState({ packing: false });
     }
   }, [isMac, packing]);
+
+  // The checkbox is hidden on a Mac, so a config from another machine could not be corrected there.
+  useEffect(() => {
+    if (isMac && useVllm) {
+      useTrainingConfigStore.setState((state) => ({
+        grpo: { ...state.grpo, useVllm: false },
+      }));
+    }
+  }, [isMac, useVllm]);
 }

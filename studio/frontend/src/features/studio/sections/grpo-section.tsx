@@ -18,6 +18,7 @@ import {
   type GrpoReward,
   type GrpoRewardType,
 } from "@/config/training";
+import { usePlatformStore } from "@/config/env";
 import { useTrainingConfigStore } from "@/features/training";
 import { type TranslationKey, useT } from "@/i18n";
 import { Cancel01Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
@@ -60,6 +61,7 @@ function newReward(type: GrpoRewardType): GrpoReward {
 /** GRPO settings and the built-in reward picker; shown while the GRPO method is selected. */
 export function GrpoSection(): ReactElement | null {
   const t = useT();
+  const isMac = usePlatformStore((state) => state.deviceType === "mac");
   const { isGrpo, grpo, setGrpo } = useTrainingConfigStore(
     useShallow((state) => ({
       isGrpo: state.trainingMethod === "grpo",
@@ -211,17 +213,19 @@ export function GrpoSection(): ReactElement | null {
           </SelectContent>
         </Select>
       </ParamsRow>
-      <ParamsRow
-        label={t("studio.params.grpoUseVllm")}
-        tooltip={t("studio.params.grpoUseVllmTooltip")}
-      >
-        <Checkbox
-          aria-label={t("studio.params.grpoUseVllm")}
-          checked={grpo.useVllm}
-          onCheckedChange={(value) => setGrpo({ useVllm: !!value })}
-        />
-      </ParamsRow>
-      {grpo.useVllm && (
+      {!isMac && (
+        <ParamsRow
+          label={t("studio.params.grpoUseVllm")}
+          tooltip={t("studio.params.grpoUseVllmTooltip")}
+        >
+          <Checkbox
+            aria-label={t("studio.params.grpoUseVllm")}
+            checked={grpo.useVllm}
+            onCheckedChange={(value) => setGrpo({ useVllm: !!value })}
+          />
+        </ParamsRow>
+      )}
+      {!isMac && grpo.useVllm && (
         <>
           <ParamsRow label={t("studio.params.grpoVllmMemory")}>
             <Input

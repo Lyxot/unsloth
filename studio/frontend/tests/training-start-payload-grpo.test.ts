@@ -244,17 +244,16 @@ test("validation refuses GRPO settings the backend would refuse", () => {
     errorFor({ datasetStreaming: true, maxSteps: 10 }),
     "studio.training.validation.grpoTextOnly",
   );
-  assert.notEqual(errorFor({}, "mac"), null);
+  assert.equal(errorFor({}, "mac"), null);
 });
 
-test("GRPO is offered for text models on a GPU only", () => {
-  assert.equal(isGrpoSupported("text", "cuda"), true);
-  assert.equal(isGrpoSupported(null, undefined), true);
+test("GRPO is offered for text models only", () => {
+  assert.equal(isGrpoSupported("text"), true);
+  assert.equal(isGrpoSupported(null), true);
   for (const modelType of ["vision", "audio", "embeddings", "decision"] as const) {
-    assert.equal(isGrpoSupported(modelType, "cuda"), false, modelType);
+    assert.equal(isGrpoSupported(modelType), false, modelType);
   }
-  assert.equal(isGrpoSupported("text", "mac"), false);
-  assert.equal(isGrpoSupported("text", "cuda", { isVisionModel: true }), false);
+  assert.equal(isGrpoSupported("text", { isVisionModel: true }), false);
 });
 
 test("history reads a stored GRPO run back as GRPO", () => {
