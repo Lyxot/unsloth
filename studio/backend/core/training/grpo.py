@@ -14,12 +14,16 @@ import math
 from fractions import Fraction
 from typing import Any, Callable, Iterable, Optional
 
+from loggers import get_logger
+
 try:  # transformers depends on `regex`, whose matcher takes a timeout; plain `re` is the fallback.
     import regex as _re
     _HAS_TIMEOUT = True
 except ImportError:  # pragma: no cover - transformers always brings it
     import re as _re
     _HAS_TIMEOUT = False
+
+logger = get_logger(__name__)
 
 REWARD_TYPES = ("exact_match", "numeric_match", "regex_match", "length_penalty", "xml_format")
 # Rewards that compare a completion with the dataset's answer column.
@@ -1169,6 +1173,77 @@ def check_answers(
 # ---------------------------------------------------------------- trainer arguments and metrics
 
 
+def prepare_prompts(
+    dataset,
+    grpo: dict,
+    *,
+    eval_dataset = None,
+    split: Optional[Callable] = None,
+    warn: Callable[[str], None],
+    stopped: Callable[[], bool] = lambda: False,
+) -> Optional[tuple]:
+    """(train prompts, eval prompts or None, what was used) for a run, or None once stopped. The eval prompts come from
+    `eval_dataset`, else from `split(train prompts)`."""
+    rewards = grpo.get("rewards") or []
+    system_prompt = grpo.get("system_prompt")
+    mapped, prompt_col, answer_col = build_prompt_dataset(
+        dataset,
+        prompt_column = grpo.get("prompt_column"),
+        answer_column = grpo.get("answer_column"),
+        system_prompt = system_prompt,
+        rewards = rewards,
+    )
+    missing = check_answers(dataset, mapped, prompt_col, answer_col, rewards)
+    if missing:
+        warn(missing)
+    if stopped():
+        return None
+    skipped = len(dataset) - len(mapped)
+    if skipped:
+        warn(f"Skipped {skipped:,} of {len(dataset):,} rows: the prompt is empty.")
+    eval_mapped = None
+    if eval_dataset is not None:
+        try:
+            eval_mapped, _, eval_answer_col = build_prompt_dataset(
+                eval_dataset,
+                prompt_column = prompt_col,
+                # answer_col == prompt_col means the answer is the last assistant turn, not a column.
+                answer_column = None if answer_col == prompt_col else answer_col,
+                system_prompt = system_prompt,
+                rewards = rewards,
+            )
+            skipped = len(eval_dataset) - len(eval_mapped)
+            if skipped:
+                warn(
+                    f"Skipped {skipped:,} of {len(eval_dataset):,} eval rows: the prompt is empty."
+                )
+            # Such rows only lower the eval score, so an eval split warns and stays.
+            missing = check_answers(
+                eval_dataset, eval_mapped, prompt_col, eval_answer_col, rewards, most = 1
+            )
+            if missing:
+                warn(f"Eval dataset: {missing}")
+        except GRPOConfigError as exc:
+            warn(f"The eval dataset cannot be used for GRPO, so this run has no evaluation: {exc}")
+            eval_mapped = None
+    elif split is not None:
+        split_result = split(mapped)
+        if split_result is not None:
+            mapped, eval_mapped = split_result
+    if eval_mapped is not None and len(eval_mapped) > GRPO_EVAL_MAX_PROMPTS:
+        logger.info(
+            f"GRPO eval: using the first {GRPO_EVAL_MAX_PROMPTS} of {len(eval_mapped):,} eval prompts\n"
+        )
+        eval_mapped = eval_mapped.select(range(GRPO_EVAL_MAX_PROMPTS))
+    prompt_label = " + ".join(prompt_col) if isinstance(prompt_col, tuple) else prompt_col
+    detail = f"prompt column '{prompt_label}'" + (
+        f", answer column '{answer_col}'" if answer_col else ", no answer column"
+    )
+    if eval_mapped is not None:
+        detail += f", {len(eval_mapped):,} eval prompts"
+    return mapped, eval_mapped, detail
+
+
 def grpo_config_kwargs(settings: dict, max_seq_length: int) -> dict:
     """The GRPOConfig fields Studio sets; an unset optional keeps Unsloth's default."""
     kwargs: dict[str, Any] = {
@@ -1237,6 +1312,42 @@ def drop_overlong_prompts(dataset, tokenizer, max_prompt_length: int):
             "max_seq_length or grpo.max_prompt_length, or lower grpo.max_completion_length."
         )
     return kept, dropped
+
+
+def fit_prompts(
+    train_dataset,
+    eval_dataset,
+    tokenizer,
+    max_prompt_length: int,
+    *,
+    status: Callable[[str], None],
+    warn: Callable[[str], None],
+) -> tuple:
+    """Both splits without the prompts over max_prompt_length; an eval split left empty is None, with a warning."""
+    train_dataset, dropped = drop_overlong_prompts(train_dataset, tokenizer, max_prompt_length)
+    if dropped:
+        message = (
+            f"Dropped {dropped:,} prompts over max_prompt_length ({max_prompt_length} tokens); "
+            f"{len(train_dataset):,} remain"
+        )
+        logger.info(message + "\n")
+        status(message)
+    if eval_dataset is None:
+        return train_dataset, None
+    kept = None
+    if len(eval_dataset):
+        try:
+            kept, dropped = drop_overlong_prompts(eval_dataset, tokenizer, max_prompt_length)
+        except GRPOConfigError:
+            dropped = len(eval_dataset)
+        if dropped:
+            logger.info(f"Dropped {dropped:,} eval prompts over max_prompt_length\n")
+    if kept is None:
+        warn(
+            "Every GRPO eval prompt is empty or longer than max_prompt_length, so this run "
+            "has no evaluation."
+        )
+    return train_dataset, kept
 
 
 def total_grpo_steps(

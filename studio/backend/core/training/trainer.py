@@ -125,25 +125,22 @@ from trl import SFTTrainer, SFTConfig
 
 from .resume import SessionEta
 from .grpo import (
+    fit_prompts,
+    prepare_prompts,
     GRPOConfigError,
-    check_answers,
-    build_prompt_dataset,
-    drop_overlong_prompts,
     build_reward_functions,
     grpo_config_kwargs,
     merged_rl_metrics,
-    GRPO_EVAL_MAX_PROMPTS,
     total_grpo_steps,
 )
 from .preference import (
+    prepare_pairs,
     PreferenceConfigError,
-    build_preference_dataset,
     fit_rows_with_tools,
     is_preference_log,
     method_label,
     preference_config_kwargs,
     preference_metrics_from_logs,
-    skipped_rows,
     text_tokenizer,
     tool_call_rendering,
     total_preference_steps,
@@ -6037,76 +6034,21 @@ class UnslothTrainer:
         if detect_streaming_dataset(dataset):
             raise ValueError("GRPO needs the whole prompt dataset; turn off dataset streaming.")
         try:
-            mapped, prompt_col, answer_col = build_prompt_dataset(
+            prepared = prepare_prompts(
                 dataset,
-                prompt_column = grpo.get("prompt_column"),
-                answer_column = grpo.get("answer_column"),
-                system_prompt = grpo.get("system_prompt"),
-                rewards = grpo.get("rewards") or [],
-            )
-            missing = check_answers(
-                dataset, mapped, prompt_col, answer_col, grpo.get("rewards") or []
+                grpo,
+                eval_dataset = eval_dataset,
+                split = self._resolve_eval_split_from_dataset if split_for_eval else None,
+                warn = self._record_warning,
+                stopped = lambda: self.should_stop,
             )
         except GRPOConfigError as exc:
             self._update_progress(error = str(exc))
             return None
-        if missing:
-            self._record_warning(missing)
-        if self.should_stop:
+        if prepared is None:
             return None
-        skipped = len(dataset) - len(mapped)
-        if skipped:
-            self._record_warning(
-                f"Skipped {skipped:,} of {len(dataset):,} rows: the prompt is empty."
-            )
-        eval_mapped = None
-        if eval_dataset is not None:
-            try:
-                eval_mapped, _, eval_answer_col = build_prompt_dataset(
-                    eval_dataset,
-                    prompt_column = prompt_col,
-                    # answer_col == prompt_col means the answer is the last assistant turn, not a column.
-                    answer_column = None if answer_col == prompt_col else answer_col,
-                    system_prompt = grpo.get("system_prompt"),
-                    rewards = grpo.get("rewards") or [],
-                )
-                skipped = len(eval_dataset) - len(eval_mapped)
-                if skipped:
-                    self._record_warning(
-                        f"Skipped {skipped:,} of {len(eval_dataset):,} eval rows: the prompt is empty."
-                    )
-                # Such rows only lower the eval score, so an eval split warns and stays.
-                missing = check_answers(
-                    eval_dataset,
-                    eval_mapped,
-                    prompt_col,
-                    eval_answer_col,
-                    grpo.get("rewards") or [],
-                    most = 1,
-                )
-                if missing:
-                    self._record_warning(f"Eval dataset: {missing}")
-            except GRPOConfigError as exc:
-                self._record_warning(
-                    f"The eval dataset cannot be used for GRPO, so this run has no evaluation: {exc}"
-                )
-                eval_mapped = None
-        elif split_for_eval:
-            split_result = self._resolve_eval_split_from_dataset(mapped)
-            if split_result is not None:
-                mapped, eval_mapped = split_result
-        if eval_mapped is not None and len(eval_mapped) > GRPO_EVAL_MAX_PROMPTS:
-            logger.info(
-                f"GRPO eval: using the first {GRPO_EVAL_MAX_PROMPTS} of {len(eval_mapped):,} eval prompts\n"
-            )
-            eval_mapped = eval_mapped.select(range(GRPO_EVAL_MAX_PROMPTS))
+        mapped, eval_mapped, detail = prepared
         n = len(mapped)
-        prompt_label = " + ".join(prompt_col) if isinstance(prompt_col, tuple) else prompt_col
-        detail = f"prompt column '{prompt_label}'" + (
-            f", answer column '{answer_col}'" if answer_col else ", no answer column"
-        )
-        if eval_mapped is not None:
-            detail += f", {len(eval_mapped):,} eval prompts"
         logger.info(f"GRPO dataset ready: {n:,} prompts ({detail})\n")
         self._update_progress(status_message = f"Dataset ready ({n:,} prompts, {detail})")
         return (
@@ -6191,37 +6133,15 @@ class UnslothTrainer:
             with tool_call_rendering(
                 self.tokenizer, train_dataset, training_args.get("eval_dataset")
             ):
-                train_dataset, dropped = drop_overlong_prompts(
-                    train_dataset, self.tokenizer, config_args["max_prompt_length"]
-                )
-                if dropped:
-                    message = (
-                        f"Dropped {dropped:,} prompts over max_prompt_length "
-                        f"({config_args['max_prompt_length']} tokens); {len(train_dataset):,} remain"
-                    )
-                    logger.info(message + "\n")
-                    self._update_progress(status_message = message)
-
-                eval_dataset = None
                 eval_steps = training_args.get("eval_steps", 0)
-                if training_args.get("eval_dataset") is not None and evaluation_enabled(eval_steps):
-                    eval_source = training_args["eval_dataset"]
-                    if len(eval_source):
-                        try:
-                            eval_dataset, eval_dropped = drop_overlong_prompts(
-                                eval_source, self.tokenizer, config_args["max_prompt_length"]
-                            )
-                        except GRPOConfigError:
-                            eval_dataset, eval_dropped = None, len(eval_source)
-                        if eval_dropped:
-                            logger.info(
-                                f"Dropped {eval_dropped:,} eval prompts over max_prompt_length\n"
-                            )
-                    if eval_dataset is None:
-                        self._record_warning(
-                            "Every GRPO eval prompt is empty or longer than max_prompt_length, so this run "
-                            "has no evaluation."
-                        )
+                train_dataset, eval_dataset = fit_prompts(
+                    train_dataset,
+                    training_args.get("eval_dataset") if evaluation_enabled(eval_steps) else None,
+                    self.tokenizer,
+                    config_args["max_prompt_length"],
+                    status = lambda message: self._update_progress(status_message = message),
+                    warn = self._record_warning,
+                )
                 if eval_dataset is not None:
                     # One eval batch generates as many completions as one training generation round
                     # (batch_size * gradient_accumulation_steps, whole num_generations groups by validation).
@@ -6286,19 +6206,19 @@ class UnslothTrainer:
                 f"{label} needs the whole preference dataset; turn off dataset streaming."
             )
         try:
-            mapped, columns = build_preference_dataset(dataset, method, preference)
+            prepared = prepare_pairs(
+                dataset,
+                preference,
+                warn = self._record_warning,
+                stopped = lambda: self.should_stop,
+            )
         except PreferenceConfigError as exc:
             self._update_progress(error = str(exc))
             return None
-        if self.should_stop:
+        if prepared is None:
             return None
-        skipped = skipped_rows(dataset, mapped, method, columns)
-        if skipped:
-            self._record_warning(
-                f"Skipped {skipped:,} of {len(dataset):,} rows: the prompt or a response is empty."
-            )
+        mapped, detail = prepared
         n = len(mapped)
-        detail = ", ".join(f"{role} column '{col}'" for role, col in columns.items() if col)
         logger.info(f"{label} dataset ready: {n:,} rows ({detail})\n")
         self._update_progress(status_message = f"Dataset ready ({n:,} rows, {detail})")
         return (

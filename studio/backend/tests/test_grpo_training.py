@@ -1262,7 +1262,7 @@ def _grpo_trainer_harness(monkeypatch, tmp_path):
         "build_reward_functions": grpo.build_reward_functions,
         "grpo_config_kwargs": grpo.grpo_config_kwargs,
         "total_grpo_steps": grpo.total_grpo_steps,
-        "drop_overlong_prompts": grpo.drop_overlong_prompts,
+        "fit_prompts": grpo.fit_prompts,
         "tool_call_rendering": __import__(
             "core.training.preference", fromlist = ["x"]
         ).tool_call_rendering,
@@ -1727,10 +1727,8 @@ def _prepare_harness():
         "logger": SimpleNamespace(info = lambda *a, **k: None),
         "_raise_if_empty_train_split": lambda dataset, label: None,
         "detect_streaming_dataset": lambda dataset: False,
-        "build_prompt_dataset": grpo.build_prompt_dataset,
+        "prepare_prompts": grpo.prepare_prompts,
         "GRPOConfigError": grpo.GRPOConfigError,
-        "check_answers": getattr(grpo, "check_answers", None),
-        "GRPO_EVAL_MAX_PROMPTS": grpo.GRPO_EVAL_MAX_PROMPTS,
     }
     module = ast.Module(
         body = [
