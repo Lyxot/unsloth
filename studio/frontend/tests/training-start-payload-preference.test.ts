@@ -197,10 +197,9 @@ test("validation refuses preference settings the backend would refuse", () => {
     errorFor({ datasetStreaming: true, maxSteps: 10 }),
     "studio.training.validation.preferenceTextOnly",
   );
-  assert.notEqual(errorFor({}, "mac"), null);
-  assert.equal(isPreferenceSupported("text", "cuda"), true);
-  assert.equal(isPreferenceSupported("vision", "cuda", { isVisionModel: true }), true);
-  assert.equal(isPreferenceSupported("text", "mac"), false);
+  assert.equal(errorFor({}, "mac"), null);
+  assert.equal(isPreferenceSupported("text"), true);
+  assert.equal(isPreferenceSupported("vision", { isVisionModel: true }), true);
 });
 
 test("history reads a stored DPO / ORPO / KTO run back as preference", () => {

@@ -251,7 +251,7 @@ export function validateTrainingConfig(
   }
   if (config.trainingMethod === "grpo") {
     if (
-      !isGrpoSupported(config.modelType, deviceType, config) ||
+      !isGrpoSupported(config.modelType, config) ||
       !isTextDataset(config) ||
       config.datasetStreaming
     ) {
@@ -269,7 +269,7 @@ export function validateTrainingConfig(
   }
   if (config.trainingMethod === "preference") {
     if (
-      !isGrpoSupported(config.modelType, deviceType, config) ||
+      !isGrpoSupported(config.modelType, config) ||
       !isTextDataset(config) ||
       config.datasetStreaming
     ) {

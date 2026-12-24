@@ -110,7 +110,6 @@ function TrainingMethodSelect() {
       s.modelType === "decision" &&
       (s.decisionLayout === "clef" || s.decisionLayout === "llm"),
   );
-  const deviceType = usePlatformStore((state) => state.deviceType);
   const cpuTrainingHost = usePlatformStore((state) =>
     state.isCpuTrainingHost(),
   );
@@ -120,7 +119,7 @@ function TrainingMethodSelect() {
       s.trainingMethod === "grpo" ||
       (!cpuTrainingHost &&
         s.modelFormat !== "gguf" &&
-        isGrpoSupported(s.modelType, deviceType, s)),
+        isGrpoSupported(s.modelType, s)),
   );
   // DPO / ORPO / KTO share GRPO's scope.
   const preferenceAvailable = useTrainingConfigStore(
@@ -128,7 +127,7 @@ function TrainingMethodSelect() {
       s.trainingMethod === "preference" ||
       (!cpuTrainingHost &&
         s.modelFormat !== "gguf" &&
-        isGrpoSupported(s.modelType, deviceType, s)),
+        isGrpoSupported(s.modelType, s)),
   );
   const textDataset = useTrainingConfigStore(isTextDataset);
   const activeMeta = TRAINING_METHOD_META[trainingMethod];

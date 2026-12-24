@@ -99,11 +99,9 @@ export function parseBackendTrainingMethod(
 
 export function isGrpoSupported(
   modelType: ModelType | null | undefined,
-  deviceType?: string,
   flags: { isVisionModel?: boolean; isAudioModel?: boolean; isEmbeddingModel?: boolean } = {},
 ): boolean {
   return (
-    deviceType !== "mac" &&
     (modelType === "text" || modelType === "vision" || modelType == null) &&
     // Gemma 4 E2B reads images and audio: a vision model here.
     (!flags.isAudioModel || flags.isVisionModel === true) &&
