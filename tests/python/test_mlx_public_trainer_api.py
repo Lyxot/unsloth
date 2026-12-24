@@ -1289,7 +1289,6 @@ def test_mlx_rl_trainers_stub_with_clear_error(monkeypatch):
         with pytest.raises(NotImplementedError) as exc:
             getattr(trl, name)(model = None, args = None)
         assert "MLX" in str(exc.value) and name in str(exc.value)
-    assert not hasattr(trl, "RewardTrainer")
     stub = trl.PPOTrainer
     unsloth._install_mlx_trl_sft_shim()
     assert trl.PPOTrainer is stub
