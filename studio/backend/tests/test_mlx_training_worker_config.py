@@ -866,6 +866,7 @@ def _exec_trainer_config(
             "dataset": _UnsizedStream() if dataset_streaming else [0] * 7,
             "dataset_streaming": dataset_streaming,
             "embedding_lr_value": embedding_lr_value,
+            "rl": None,
             "training_type": "LoRA/QLoRA",
             "format_type": "alpaca",
             "MLXTrainingConfig": type(
