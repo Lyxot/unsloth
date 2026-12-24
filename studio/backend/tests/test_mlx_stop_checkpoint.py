@@ -155,7 +155,11 @@ def test_write_mlx_stop_checkpoint_respects_retention(
     monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx.utils", fake_utils)
 
     trainer = _FakeTrainer(step = 10, save_total_limit = limit, best_step = best_step)
+    # An RL run resumes only with the reference it was scored against; a supervised run has none.
+    trainer._preference_reference_provenance = reference = {"kind": "base"} if limit else None
     assert worker._write_mlx_stop_checkpoint(trainer, object(), out) is True
+    state = json.loads((out / "checkpoint-10" / "trainer_state.json").read_text(encoding = "utf-8"))
+    assert state.get("preference_reference", "absent") == (reference or "absent")
     assert saved_steps == [10]
     assert worker._mlx_has_checkpoint_at_step(out, 10)
     assert {path.name for path in out.iterdir()} == {

@@ -69,6 +69,7 @@ def _run_step_callback(
             "mlx_split_names_rows": False,
             "mlx_max_train_rows": max_train_rows,
             "mlx_max_train_rows_seed": 3407,
+            "rl": None,
             "wandb_run": None,
             "tb_writer": None,
             "_send": lambda event_type, **kw: events.append((event_type, kw)),

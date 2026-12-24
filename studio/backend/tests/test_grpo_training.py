@@ -951,10 +951,15 @@ def test_supervised_runs_carry_no_rl_settings():
     assert config["rl_method"] is None and config["grpo"] is None
 
 
+def test_route_admits_grpo_on_apple_silicon():
+    captured = _start(_request(load_in_4bit = False), device = "mlx", mlx = True)
+    assert captured["rl_method"] == "grpo"
+
+
 @pytest.mark.parametrize(
     "kwargs, start_kw, expected",
     [
-        ({}, {"mlx": True}, "Apple Silicon"),
+        ({"grpo": _grpo(use_vllm = True)}, {"mlx": True}, "NVIDIA GPU"),
         ({}, {"device": "cpu"}, "needs a GPU"),
         ({"is_embedding": True}, {}, "embedding and decision"),
         ({"is_dataset_image": True}, {}, "text prompts only"),

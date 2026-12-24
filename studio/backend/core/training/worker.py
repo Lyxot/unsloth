@@ -23,6 +23,8 @@ import gc
 import re
 import types
 import subprocess as _sp
+from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Optional, TYPE_CHECKING
 
@@ -3353,6 +3355,72 @@ _MLX_AUDIO_NEEDS_AUDIO_INPUT_MODEL = (
 )
 
 
+def _split_mlx_eval_rows(dataset, send):
+    from core.training.eval_dataset import (
+        MIN_TOTAL_ROWS_FOR_EVAL,
+        split_dataset_for_evaluation,
+    )
+
+    split_result = split_dataset_for_evaluation(dataset)
+    if split_result is None:
+        send(
+            "warning",
+            message = (
+                f"Evaluation is enabled, but the training dataset has only {len(dataset)} "
+                f"rows; at least {MIN_TOTAL_ROWS_FOR_EVAL} are required to create a "
+                "held-out eval split. Training will continue without evaluation."
+            ),
+        )
+    return split_result
+
+
+# What the step and evaluation callbacks already write to the trackers.
+_MLX_STEP_LOG_KEYS = frozenset(
+    "loss learning_rate tokens_per_second peak_memory_gb trained_tokens grad_norm epoch eval_loss "
+    "eval_perplexity".split()
+)
+
+
+class _MLXRLLogs:
+    """Sends each step or evaluation with its reward metrics, which zoo reports only after the step callback."""
+
+    def __init__(self, rl, send, wandb_run, tb_writer):
+        self._rl, self._send = rl, send
+        self._wandb_run, self._tb_writer = wandb_run, tb_writer
+        self._pending = {}
+
+    def hold(self, **event):
+        self._pending = event
+
+    def on_log(
+        self,
+        args,
+        state,
+        control,
+        logs = None,
+        **kwargs,
+    ):
+        metrics = self._rl.metrics(logs)
+        event, self._pending = self._pending, {}
+        if not event and metrics is None:
+            return
+        event = {"step": state.global_step, **event}
+        self._send("progress", **event, rl_metrics = metrics)
+        scalars = {
+            f"eval/{key[len('eval_') :]}" if key.startswith("eval_") else f"train/{key}": value
+            for key, value in (logs or {}).items()
+            if key not in _MLX_STEP_LOG_KEYS and isinstance(value, (int, float))
+        }
+        try:
+            if self._wandb_run is not None:
+                self._wandb_run.log(scalars, step = event["step"])
+            if self._tb_writer is not None:
+                for key, value in scalars.items():
+                    self._tb_writer.add_scalar(key, value, event["step"])
+        except Exception:
+            pass
+
+
 def _run_mlx_training(
     event_queue,
     stop_queue,
@@ -3428,6 +3496,15 @@ def _run_mlx_training(
         message = "Embedding model training is not supported for MLX training yet."
         _send("error", error = message)
         raise NotImplementedError(message)
+    if config.get("rl_method"):
+        from core.training.mlx_rl import MLXRLRun, grpo_refusal
+        if config["rl_method"] == "grpo":
+            if message := grpo_refusal(config.get("grpo")):
+                _send("error", error = message)
+                raise NotImplementedError(message)
+            _apply_grpo_kl_cap(config)
+        # The RL trainers score the responses alone already.
+        config["train_on_completions"] = False
     # Decided before the model loads, so version skew does not cost a download.
     try:
         mlx_dora_kwargs = _mlx_dora_peft_kwargs(config, FastMLXModel.get_peft_model)
@@ -3804,6 +3881,28 @@ def _run_mlx_training(
     dataset_template = None
     dataset_final_format = ""
     eval_final_format = ""
+    rl = None
+    if config.get("rl_method"):
+        rl = MLXRLRun(
+            config,
+            status = lambda message: _send("status", status_message = message),
+            warn = lambda message: _send("warning", message = message),
+            stopped = _is_stop_requested,
+        )
+        prepared = rl.prepare(
+            dataset,
+            eval_dataset if eval_enabled else None,
+            split = (lambda rows: _split_mlx_eval_rows(rows, _send)) if eval_enabled else None,
+        )
+        if prepared is None:
+            _send(
+                "complete",
+                output_dir = None,
+                status_message = "Training stopped" if _stop_save[0] else "Training cancelled",
+            )
+            return
+        dataset, eval_dataset = prepared
+        eval_enabled, format_type, dataset_final_format = False, "", "chatml_messages"
     try:
         from utils.datasets import format_and_template_dataset
 
@@ -3982,21 +4081,8 @@ def _run_mlx_training(
             logger.info("Saving the training chat template with the processor")
 
     if eval_enabled and eval_dataset is None:
-        from core.training.eval_dataset import (
-            MIN_TOTAL_ROWS_FOR_EVAL,
-            split_dataset_for_evaluation,
-        )
-        split_result = split_dataset_for_evaluation(dataset)
-        if split_result is None:
-            _send(
-                "warning",
-                message = (
-                    f"Evaluation is enabled, but the training dataset has only {len(dataset)} "
-                    f"rows; at least {MIN_TOTAL_ROWS_FOR_EVAL} are required to create a "
-                    "held-out eval split. Training will continue without evaluation."
-                ),
-            )
-        else:
+        split_result = _split_mlx_eval_rows(dataset, _send)
+        if split_result is not None:
             dataset, eval_dataset = split_result
             eval_final_format = dataset_final_format
 
@@ -4154,13 +4240,19 @@ def _run_mlx_training(
         # Unsloth SFT formatting owns rendered examples; raw/CPT text still needs MLX to append EOS.
         mlx_config_kwargs["append_eos"] = bool(raw_text_mode)
 
-    trainer = MLXTrainer(
-        model = model,
-        tokenizer = tokenizer,
-        train_dataset = dataset,
-        eval_dataset = eval_dataset,
-        args = MLXTrainingConfig(**mlx_config_kwargs),
-    )
+    if rl is not None:
+        trainer, requested_max_steps = rl.build(
+            model, tokenizer, dataset, eval_dataset, mlx_config_kwargs
+        )
+        eval_dataset = trainer.eval_dataset
+    else:
+        trainer = MLXTrainer(
+            model = model,
+            tokenizer = tokenizer,
+            train_dataset = dataset,
+            eval_dataset = eval_dataset,
+            args = MLXTrainingConfig(**mlx_config_kwargs),
+        )
     max_steps, eval_steps_val = _configure_mlx_training_schedule(
         trainer,
         requested_max_steps,
@@ -4254,6 +4346,8 @@ def _run_mlx_training(
         start_step = _checkpoint_state(Path(resume_from_checkpoint)) or 0
 
     session_eta = SessionEta()
+    rl_logs = None if rl is None else _MLXRLLogs(rl, _send, wandb_run, tb_writer)
+    send_progress = partial(_send, "progress") if rl is None else rl_logs.hold
     neftune_unchecked = [bool(config.get("neftune_noise_alpha"))]
 
     def _on_step(
@@ -4279,8 +4373,7 @@ def _run_mlx_training(
                     ),
                 )
         eta = session_eta(elapsed, step, start_step, total) or 0
-        _send(
-            "progress",
+        send_progress(
             step = step,
             epoch = (
                 round(trainer.state.epoch * mlx_kept_row_fraction[0], 2)
@@ -4327,9 +4420,11 @@ def _run_mlx_training(
                 pass
 
     trainer.add_step_callback(_on_step)
+    if rl_logs is not None:
+        trainer.add_callback(rl_logs)
 
     def _on_eval(step, eval_loss, perplexity):
-        _send("progress", step = step, eval_loss = eval_loss)
+        send_progress(step = step, eval_loss = eval_loss)
         if wandb_run is not None:
             try:
                 wandb_run.log({"eval/loss": eval_loss, "eval/perplexity": perplexity}, step = step)
@@ -4364,7 +4459,9 @@ def _run_mlx_training(
 
     trainer.save_model = _skip_internal_final_save
     try:
-        trainer.train(resume_from_checkpoint = checked_resume_checkpoint(resume_from_checkpoint))
+        # zoo renders GRPO prompts inside train().
+        with nullcontext() if rl is None else rl.rendering():
+            trainer.train(resume_from_checkpoint = checked_resume_checkpoint(resume_from_checkpoint))
     finally:
         trainer.save_model = _save_model
 
@@ -6315,10 +6412,13 @@ def _write_mlx_stop_checkpoint(trainer, optimizer, output_dir) -> bool:
 
         save_trainable_adapters(trainer.model, str(ckpt_dir))
         save_optimizer_state(optimizer, str(ckpt_dir))
+        reference = getattr(trainer, "_preference_reference_provenance", None)
         save_trainer_state(
             {
                 "global_step": step,
                 "train_loss_history": list(getattr(trainer, "_train_loss_history", [])),
+                # zoo resumes an RL run only with the reference its checkpoint was scored against.
+                **({"preference_reference": reference} if reference else {}),
             },
             str(ckpt_dir),
         )

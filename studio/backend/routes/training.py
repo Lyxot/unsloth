@@ -2491,8 +2491,10 @@ def _validate_grpo_request(request: TrainingStartRequest) -> None:
 
     settings = request.grpo
     if should_use_mlx_training_backend():
-        raise _grpo_refusal("GRPO training is not available on Apple Silicon (MLX) yet.")
-    if getattr(_hw.DEVICE, "value", None) == "cpu":
+        from core.training.mlx_rl import grpo_refusal
+        if message := grpo_refusal(settings.model_dump()):
+            raise _grpo_refusal(message)
+    elif getattr(_hw.DEVICE, "value", None) == "cpu":
         raise _grpo_refusal("GRPO training needs a GPU; this Studio trains on the CPU.")
     if request.is_embedding or request.is_decision:
         raise _grpo_refusal(
