@@ -2003,6 +2003,38 @@ if _IS_MLX:
     _MLX_TRL_VERSIONED_DEFAULTS = {
         "DPO": ("0.29.0", {"max_prompt_length": None, "truncation_mode": "keep_start"}),
         "GRPO": ("1.10.0", {"max_completion_length": 512}),
+        "RLOO": ("1.10.0", {"max_completion_length": 512}),
+    }
+    # Names TRL's RLOO still took before 0.25. Config fields: old -> (new, or None for one it only warns about; its
+    # type), without dataset_num_proc, which zoo's config reads. Then trainer arguments: old -> new or None.
+    _MLX_TRL_RENAMED_ARGUMENTS = {
+        "RLOO": (
+            "0.25.0",
+            {
+                "rloo_k": ("num_generations", int),
+                "cliprange": ("epsilon", float),
+                "kl_coef": ("beta", float),
+                "exp_name": ("run_name", str),
+                "normalize_reward": ("normalize_advantages", bool),
+                "num_ppo_epochs": ("num_iterations", int),
+                "num_mini_batches": ("steps_per_generation", int),
+                "total_episodes": ("max_steps", int),
+                "response_length": ("max_completion_length", int),
+                "token_level_kl": (None, bool),
+                "local_rollout_forward_batch_size": (None, int),
+                "num_sample_generations": (None, int),
+                "stop_token": (None, str),
+                "stop_token_id": (None, int),
+                "missing_eos_penalty": (None, float),
+            },
+            {
+                "config": "args",
+                "reward_model": "reward_funcs",
+                "policy": "model",
+                "ref_policy": None,
+                "data_collator": None,
+            },
+        ),
     }
     # What HfArgumentParser needs where zoo's own annotation is missing, too narrow or refused.
     _MLX_TRL_CONFIG_TYPES = {
@@ -2042,12 +2074,31 @@ if _IS_MLX:
 
     class _MLXTRLConfig(_MLXSFTConfig):
         _unsloth_mlx_trl_arguments = (*_MLX_TRL_INERT_CONFIG_VALUES, "f_alpha_divergence_coef")
+        _unsloth_mlx_renamed_arguments = {}
 
         def __init__(self, *args, **kwargs):
             if len(args) == 1 and isinstance(args[0], dict):
                 kwargs = {**args[0], **kwargs}
                 args = ()
-            fields = _dataclasses.fields(type(self))
+            # TRL's own handling of names it deprecated: the old name's value wins, and a removed one only warns.
+            for old, (new, _type) in self._unsloth_mlx_renamed_arguments.items():
+                value = kwargs.pop(old, None)
+                if value is None:
+                    continue
+                if old == "total_episodes":
+                    value //= kwargs.get("gradient_accumulation_steps", 1)
+                if new is None:
+                    _warnings.warn(f"Unsloth MLX: {old} was removed from TRL and has no effect.")
+                else:
+                    _warnings.warn(
+                        f"Unsloth MLX: {old} is deprecated in TRL; setting {new}={value!r}."
+                    )
+                    kwargs[new] = value
+            fields = [
+                field
+                for field in _dataclasses.fields(type(self))
+                if field.name not in self._unsloth_mlx_renamed_arguments
+            ]
             config_fields = {field.name for field in fields}
             # HfArgumentParser and dataclasses.replace pass every field: neither an untouched default
             # nor a value filled in below is the caller's choice.
@@ -2099,6 +2150,7 @@ if _IS_MLX:
 
     class _MLXTRLPolicyTrainer(UnslothTrainer):
         _unsloth_mlx_keep_dataset_order = False
+        _unsloth_mlx_renamed_arguments = {}
 
         def __init__(self, *args, **kwargs):
             kwargs = _normalize_mlx_trainer_init_args(
@@ -2106,6 +2158,17 @@ if _IS_MLX:
                 kwargs,
                 self._unsloth_mlx_positional_kwargs,
             )
+            for old, new in self._unsloth_mlx_renamed_arguments.items():
+                value = kwargs.pop(old, None)
+                if value is None:
+                    continue
+                if new is None:
+                    _warnings.warn(f"Unsloth MLX: {old} is deprecated in TRL and has no effect.")
+                    continue
+                if kwargs.get(new) is not None:
+                    raise ValueError(f"Unsloth MLX: pass {new}, not also the deprecated {old}.")
+                _warnings.warn(f"Unsloth MLX: {old} is deprecated in TRL; use {new}.")
+                kwargs[new] = value
             for key in ("model", "ref_model"):
                 if isinstance(kwargs.get(key), (str, os.PathLike)):
                     raise NotImplementedError(
@@ -2115,11 +2178,13 @@ if _IS_MLX:
             super().__init__(**kwargs)
 
         def _unsloth_mlx_coerce_args(self, args, overrides):
-            if self.preference_kind == "grpo" and args is not None:
+            grpo_config = getattr(_mlx_zoo_trainer, "MLXGRPOConfig", ())
+            if issubclass(self._unsloth_mlx_config_class, grpo_config) and args is not None:
                 # Its config resolution is not idempotent, and TRL's fills in both batch knobs zoo requires one of.
                 if overrides or not isinstance(args, (self.config_class, dict, str, os.PathLike)):
+                    stem = self._unsloth_mlx_trainer_name[: -len("Trainer")]
                     raise NotImplementedError(
-                        "Unsloth MLX: set every GRPO option on a GRPOConfig built after "
+                        f"Unsloth MLX: set every {stem} option on a {stem}Config built after "
                         "`import unsloth`, not on an existing config or the trainer."
                     )
             if isinstance(args, self.config_class) and not overrides:
@@ -2248,6 +2313,25 @@ if _IS_MLX:
             True,
         ),
         (
+            "RLOO",
+            "MLXRLOOTrainer",
+            "MLXRLOOConfig",
+            (
+                "model",
+                "reward_funcs",
+                "args",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "reward_processing_classes",
+                "callbacks",
+                "optimizers",
+                "peft_config",
+            ),
+            ("reward_funcs", "reward_processing_classes"),
+            True,
+        ),
+        (
             "CPO",
             "MLXCPOTrainer",
             "MLXCPOConfig",
@@ -2270,6 +2354,16 @@ if _IS_MLX:
         ),
     )
 
+    def _installed_trl_before(version):
+        try:
+            return _Version(_package_version("trl")) < _Version(version)
+        except _PackageNotFoundError:
+            return False
+
+    def _mlx_trl_renamed_arguments(stem):
+        until, config, trainer = _MLX_TRL_RENAMED_ARGUMENTS.get(stem, (None, {}, {}))
+        return (config, trainer) if until is not None and _installed_trl_before(until) else ({}, {})
+
     def _mlx_trl_config_fields(stem, zoo_config):
         zoo_fields = {field.name: field for field in _dataclasses.fields(zoo_config)}
         defaults = dict(_MLX_TRL_CONFIG_DEFAULTS)
@@ -2286,6 +2380,11 @@ if _IS_MLX:
         fields = [
             (name, _MLX_TRL_CONFIG_TYPES.get(name) or zoo_fields[name].type, value)
             for name, value in defaults.items()
+        ]
+        # HfArgumentParser exposes the names an older TRL's config declares, as TRL's own parser does.
+        fields += [
+            (old, _Optional[kind], None)
+            for old, (_new, kind) in _mlx_trl_renamed_arguments(stem)[0].items()
         ]
         if stem == "DPO":
             # HfArgumentParser drops a plain default on a list field, and TRL types this one list[str].
@@ -2325,13 +2424,18 @@ if _IS_MLX:
             zoo_config = getattr(_mlx_zoo_trainer, config, None)
             if zoo_trainer is None or zoo_config is None:
                 continue
+            renamed_fields, renamed_arguments = _mlx_trl_renamed_arguments(stem)
             # Real field defaults, since HfArgumentParser reads them instead of calling the config bare.
             config_class = _dataclasses.make_dataclass(
                 f"{stem}Config",
                 _mlx_trl_config_fields(stem, zoo_config),
                 bases = (_MLXTRLConfig, zoo_config),
                 init = False,
-                namespace = {"__module__": __name__, "_unsloth_mlx_argument_aliases": aliases},
+                namespace = {
+                    "__module__": __name__,
+                    "_unsloth_mlx_argument_aliases": aliases,
+                    "_unsloth_mlx_renamed_arguments": renamed_fields,
+                },
             )
             built[f"{stem}Config"] = config_class
             # Pickle finds a class by module and name; importing unsloth also installs the trl shim.
@@ -2345,6 +2449,7 @@ if _IS_MLX:
                     "_unsloth_mlx_extra_kwargs": frozenset(extra),
                     "_unsloth_mlx_config_class": config_class,
                     "_unsloth_mlx_keep_dataset_order": keep_order,
+                    "_unsloth_mlx_renamed_arguments": renamed_arguments,
                 },
             )
         return built

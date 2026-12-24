@@ -328,6 +328,18 @@ g_cfg = trl.GRPOConfig(max_steps=1, num_generations=2, per_device_train_batch_si
 g = trl.GRPOTrainer(model, [reward], g_cfg, [], None, tok)
 assert g.reward_funcs == [reward] and g.args.dataset_order == "default"
 refused(lambda: trl.GRPOTrainer(model, [reward], g_cfg, [], None, tok, beta=0.5), "GRPOConfig")
+r = trl.RLOOTrainer(model, [reward], trl.RLOOConfig(max_steps=1, per_device_train_batch_size=2, max_completion_length=8), [], None, tok)
+assert isinstance(r, zoo.MLXRLOOTrainer) and r.reward_funcs == [reward] and r.tokenizer is tok
+assert (r.args.beta, r.args.num_generations, r.args.dataset_order) == (0.05, 2, "default")
+refused(lambda: trl.RLOOTrainer(model, [reward], r.args, [], None, tok, beta=0.5), "RLOOConfig")
+from packaging.version import Version
+old_names = lambda **kwargs: trl.RLOOTrainer(config=r.args, policy=model, reward_model=reward, ref_policy=object(), data_collator=print, processing_class=tok, train_dataset=[], **kwargs)
+if Version(trl.__version__) < Version("0.25.0"):  # TRL's RLOOTrainer still maps the names it deprecated
+    old = old_names()
+    assert old.reward_funcs == [reward] and old.model is model and old.args.max_completion_length == 8
+    refused(lambda: old_names(args=r.args), "pass args", "config", kind=ValueError)
+else:
+    refused(old_names, "config")
 
 # Trainer-level overrides are normalized like config arguments.
 o_cfg = trl.DPOConfig(max_steps=100, warmup_ratio=0.1)
@@ -459,6 +471,22 @@ assert trl.DPOConfig(output_dir="o", max_prompt_length=64).max_prompt_length == 
 grpo = trl.GRPOConfig(output_dir="o", num_generations=2, per_device_train_batch_size=2)
 assert grpo.max_completion_length == (512 if Version(trl.__version__) >= Version("1.10.0") else 256)
 assert grpo.loss_type == "dapo"
+assert trl.RLOOConfig(output_dir="o").max_completion_length == (512 if Version(trl.__version__) >= Version("1.10.0") else 256)
+assert trl.RLOOConfig(output_dir="o").learning_rate == 1e-6
+import warnings
+if Version(trl.__version__) < Version("0.25.0"):  # TRL's RLOOConfig still maps the names it deprecated
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        old = trl.RLOOConfig(output_dir="o", rloo_k=4, kl_coef=0.1, total_episodes=10, gradient_accumulation_steps=2, token_level_kl=True, stop_token=None)
+    assert (old.num_generations, old.beta, old.max_steps) == (4, 0.1, 5)
+    old = trl.RLOOConfig(output_dir="o", exp_name="e", normalize_reward=True, num_ppo_epochs=2, num_mini_batches=3, response_length=9)
+    assert (old.run_name, old.normalize_advantages, old.num_iterations, old.steps_per_generation, old.max_completion_length) == ("e", True, 2, 3, 9)
+    from transformers import HfArgumentParser  # an older TRL's command line still parses them
+    parsed = HfArgumentParser(trl.RLOOConfig).parse_args_into_dataclasses(["--output_dir", "o", "--rloo_k", "4", "--cliprange", "0.3", "--max_grad_value", "1.0"])[0]
+    assert (parsed.epsilon, parsed.max_grad_norm) == (0.3, 0.0)  # still read as a parser's full copy
+    assert [str(w.message).split(";")[0][len("Unsloth MLX: "):] for w in caught if "Unsloth MLX" in str(w.message)] == ["rloo_k is deprecated in TRL", "kl_coef is deprecated in TRL", "total_episodes is deprecated in TRL", "token_level_kl was removed from TRL and has no effect."]
+else:
+    refused(lambda: trl.RLOOConfig(output_dir="o", rloo_k=4), "unsupported", "rloo_k")
 assert trl.KTOConfig(output_dir="o").loss_type == "kto"
 assert trl.CPOConfig(output_dir="o").loss_type == "sigmoid"
 assert trl.SFTConfig(output_dir="o").loss_type == "nll"
@@ -499,7 +527,7 @@ from transformers import HfArgumentParser
 def parsed(config, *flags):
     return HfArgumentParser(config).parse_args_into_dataclasses(args=["--output_dir", "o", *flags])[0]
 
-for stem, extra in (("DPO", {}), ("ORPO", {}), ("KTO", {}), ("CPO", {}), ("GRPO", {"num_generations": 2, "per_device_train_batch_size": 2})):
+for stem, extra in (("DPO", {}), ("ORPO", {}), ("KTO", {}), ("CPO", {}), ("GRPO", {"num_generations": 2, "per_device_train_batch_size": 2}), ("RLOO", {"per_device_train_batch_size": 2})):
     config = getattr(trl, stem + "Config")
     flags = [text for key, value in extra.items() for text in ("--" + key, str(value))]
     built, direct = parsed(config, *flags), config(output_dir="o", **extra)
@@ -637,6 +665,7 @@ for stem, real in RealConfigs.items():
     config = getattr(trl, stem + "Config")
     assert isinstance(unsloth._coerce_mlx_training_args(real(output_dir="o"), None, config), config), stem
 refused(lambda: trl.GRPOTrainer(model, [print], RealGRPO(output_dir="o"), [], None, tok), "GRPOConfig")
+refused(lambda: trl.RLOOTrainer(model, [print], RealRLOO(output_dir="o"), [], None, tok), "RLOOConfig")
 
 class RefusesBf16(RealDPO):
     def __post_init__(self):
@@ -650,6 +679,7 @@ assert trl.DPOTrainer(model=model, args=RefusesBf16(output_dir="o", bf16=False),
             "def cpu(c): return dataclasses.make_dataclass(c.__name__, [('bf16', bool, False)], bases=(c,))\n"
             "RealDPO = cpu(trl.DPOConfig)\n"
             "RealGRPO = cpu(trl.GRPOConfig)\n"
+            "RealRLOO = cpu(trl.RLOOConfig)\n"
             "RealConfigs = {s: cpu(getattr(trl, s + 'Config')) for s in ('ORPO', 'KTO', 'CPO') if hasattr(trl, s + 'Config')}\n"
         ),
     )
@@ -662,7 +692,7 @@ def test_trl_star_import_exposes_the_mappings_without_trl_installed():
 assert trl.__version__.endswith("unsloth-mlx"), trl.__version__
 namespace = {}
 exec("from trl import *", namespace)
-for stem in ("SFT", "DPO", "ORPO", "KTO", "GRPO", "CPO"):
+for stem in ("SFT", "DPO", "ORPO", "KTO", "GRPO", "CPO", "RLOO"):
     assert namespace[stem + "Trainer"] is getattr(trl, stem + "Trainer"), stem
     assert namespace[stem + "Config"] is getattr(trl, stem + "Config"), stem
 """,
