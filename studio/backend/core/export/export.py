@@ -658,7 +658,13 @@ This model was converted to GGUF format using [Unsloth](https://github.com/unslo
 
 # Local bookkeeping whose base model can be a local path; keep it out of the Hub upload, including the GGUF push
 # unsloth_gguf_lora.json: names a local GGUF path, meaningless (and private) on the Hub.
-_HUB_UPLOAD_IGNORE = ["export_metadata.json", "unsloth_gguf_lora.json", "._*"]
+# lora_adapter_before_merge*: where a merged save moves an adapter the folder held; it is not part of the export.
+_HUB_UPLOAD_IGNORE = [
+    "export_metadata.json",
+    "unsloth_gguf_lora.json",
+    "._*",
+    "lora_adapter_before_merge*",
+]
 # REAP's report: uploaded with a pruned export, and deleted from a reused repo by any other merged
 # or base upload (GGUF files carry one each) (upload_folder never removes remote files on its own; one it uploads in the
 # same commit is kept).
