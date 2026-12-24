@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
-"""GRPO on Apple Silicon: the shared data, reward and metric code on unsloth-zoo's MLX trainer."""
+"""GRPO, DPO, ORPO and KTO on Apple Silicon: the shared data, reward and metric code on unsloth-zoo's MLX trainers."""
 
 from __future__ import annotations
 
@@ -57,37 +57,56 @@ class MLXRLRun:
         warn: Callable[[str], None],
         stopped: Callable[[], bool],
     ):
-        self.label = "GRPO"
-        self.settings = dict(config.get("grpo") or {})
+        self.method = config["rl_method"]
+        self.label = "GRPO" if self.is_grpo else _preference.method_label(self.method)
+        self.settings = (
+            dict(config.get("grpo") or {})
+            if self.is_grpo
+            else {**dict(config.get("preference") or {}), "method": self.method}
+        )
         self._config = config
         self._status, self._warn, self._stopped = status, warn, stopped
         self._datasets: tuple = ()
         self._tokenizer: Any = None
 
+    @property
+    def is_grpo(self) -> bool:
+        return self.method == "grpo"
+
     def prepare(self, dataset, eval_dataset, split: Optional[Callable]) -> Optional[tuple]:
-        """(train rows, eval rows or None), or None once stopped."""
+        """(train rows, eval rows or None), or None once stopped. Only GRPO evaluates."""
         if not len(dataset):
             raise ValueError(
                 "The training dataset has no rows. Add at least one example before starting training."
             )
-        prepared = _grpo.prepare_prompts(
-            dataset,
-            self.settings,
-            eval_dataset = eval_dataset,
-            split = split,
-            warn = self._warn,
-            stopped = self._stopped,
-        )
-        if prepared is None:
-            return None
-        rows, held_out, detail = prepared
+        if self.is_grpo:
+            prepared = _grpo.prepare_prompts(
+                dataset,
+                self.settings,
+                eval_dataset = eval_dataset,
+                split = split,
+                warn = self._warn,
+                stopped = self._stopped,
+            )
+            if prepared is None:
+                return None
+            rows, held_out, detail = prepared
+        else:
+            prepared = _preference.prepare_pairs(
+                dataset, self.settings, warn = self._warn, stopped = self._stopped
+            )
+            if prepared is None:
+                return None
+            (rows, detail), held_out = prepared, None
         with_tools = any("tools" in ds.column_names for ds in (rows, held_out) if ds is not None)
         if with_tools and not _renders_row_tools():
             raise ValueError(
                 f"{self.label} rows with a tools column need a newer unsloth-zoo on Apple Silicon (MLX). "
                 "Update Unsloth, or remove the column to train without the tools."
             )
-        self._status(f"Dataset ready ({len(rows):,} prompts, {detail})")
+        self._status(
+            f"Dataset ready ({len(rows):,} {'prompts' if self.is_grpo else 'rows'}, {detail})"
+        )
         return rows, held_out
 
     def rendering(self):
@@ -119,21 +138,39 @@ class MLXRLRun:
         kwargs = {k: v for k, v in base.items() if k not in _SUPERVISED_ONLY}
         extra: dict[str, Any] = {}
         with self.rendering():
-            kwargs.update(_grpo.grpo_config_kwargs(self.settings, limit))
-            extra["reward_funcs"], kwargs["reward_weights"] = _grpo.build_reward_functions(
-                self.settings.get("rewards") or []
-            )
-            dataset, eval_dataset = _grpo.fit_prompts(
-                dataset,
-                eval_dataset,
-                self._tokenizer,
-                kwargs["max_prompt_length"],
-                status = self._status,
-                warn = self._warn,
-            )
-            if eval_dataset is not None:
-                # As on CUDA: one eval batch generates as many completions as one training round.
-                kwargs["per_device_eval_batch_size"] = max(kwargs["num_generations"], batch * accum)
+            if self.is_grpo:
+                kwargs.update(_grpo.grpo_config_kwargs(self.settings, limit))
+                extra["reward_funcs"], kwargs["reward_weights"] = _grpo.build_reward_functions(
+                    self.settings.get("rewards") or []
+                )
+                dataset, eval_dataset = _grpo.fit_prompts(
+                    dataset,
+                    eval_dataset,
+                    self._tokenizer,
+                    kwargs["max_prompt_length"],
+                    status = self._status,
+                    warn = self._warn,
+                )
+                if eval_dataset is not None:
+                    # As on CUDA: one eval batch generates as many completions as one training round.
+                    kwargs["per_device_eval_batch_size"] = max(
+                        kwargs["num_generations"], batch * accum
+                    )
+            else:
+                kwargs.update(
+                    _preference.preference_config_kwargs(self.method, self.settings, limit, fields)
+                )
+                if self.method != "dpo":
+                    kwargs.pop("max_completion_length", None)  # zoo warns that only DPO reads it
+                if self.method != "kto":
+                    # The order CUDA's sampler draws; KTO reads rows in order there too.
+                    kwargs["dataset_order"] = "torch_randperm"
+                if "tools" in dataset.column_names:
+                    dataset, too_long = _preference.fit_rows_with_tools(
+                        dataset, self._tokenizer, kwargs, self.settings.get("max_prompt_length")
+                    )
+                    if too_long:
+                        self._warn(_preference.left_out_message(too_long, limit))
         trainer = trainer_cls(
             model = model,
             tokenizer = tokenizer,
@@ -142,10 +179,17 @@ class MLXRLRun:
             args = config_cls(**{k: v for k, v in kwargs.items() if k in fields}),
             **extra,
         )
-        total = _grpo.total_grpo_steps(
-            len(dataset), kwargs["num_generations"], batch, accum, epochs, max_steps
-        )
+        if self.is_grpo:
+            total = _grpo.total_grpo_steps(
+                len(dataset), kwargs["num_generations"], batch, accum, epochs, max_steps
+            )
+        else:
+            total = _preference.total_preference_steps(
+                len(dataset), batch, accum, epochs, max_steps
+            )
         return trainer, total
 
     def metrics(self, logs: Optional[dict]) -> Optional[dict]:
-        return _grpo.merged_rl_metrics(logs)
+        if self.is_grpo:
+            return _grpo.merged_rl_metrics(logs)
+        return _preference.preference_metrics_from_logs(logs)
