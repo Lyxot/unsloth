@@ -398,7 +398,7 @@ refused(
 refused(lambda: trl.ORPOTrainer(model=model, train_dataset=[], peft_config=object()), "ORPOTrainer", "peft_config")
 refused(lambda: trl.DPOTrainer(model="org/repo", train_dataset=[]), "model")
 refused(lambda: trl.DPOTrainer(model=model, ref_model="org/repo", train_dataset=[]), "ref_model")
-for name in ("GKDTrainer", "PPOTrainer"):
+for name in ("GKDTrainer", "NashMDTrainer"):
     trainer = getattr(trl, name, None)
     if trainer is None:
         continue
@@ -408,7 +408,7 @@ for name in ("GKDTrainer", "PPOTrainer"):
 
 
 @_needs_real_mlx
-def test_trl_reward_trainer_maps_to_zoo():
+def test_trl_reward_and_ppo_trainers_map_to_zoo():
     pytest.importorskip("transformers")
     _run_shim_probe("""
 from packaging.version import Version
@@ -463,6 +463,58 @@ assert r.data_collator is collate and any("lora_a" in name for name, _ in tree_f
 # A config of TRL's own class keeps its settings.
 native = importlib.import_module("trl.trainer.reward_config").RewardConfig(output_dir="o", bf16=False, max_length=77, center_rewards_coefficient=0.02)
 assert (lambda a: (a.max_length, a.center_rewards_coefficient))(trl.RewardTrainer(lm(), native, train_dataset=rows, processing_class=Tok()).args) == (77, 0.02)
+
+if trl_version >= Version("0.29.0"):
+    assert getattr(getattr(trl, "PPOTrainer", None), "_unsloth_mlx_unsupported", True)
+    if importlib.util.find_spec("trl.experimental.ppo"):
+        from trl.experimental.ppo import AutoModelForCausalLMWithValueHead, PPOConfig, PPOTrainer
+        assert issubclass(PPOTrainer, zoo_reward.MLXPPOTrainer) and issubclass(PPOConfig, zoo_reward.MLXPPOConfig)
+else:
+    assert issubclass(trl.PPOTrainer, zoo_reward.MLXPPOTrainer)
+    p_cfg = trl.PPOConfig(output_dir="o")
+    assert isinstance(p_cfg, zoo_reward.MLXPPOConfig)
+    assert p_cfg.learning_rate == (3e-6 if trl_version >= Version("0.29.0") else 5e-5)
+    assert (p_cfg.num_ppo_epochs, p_cfg.kl_coef, p_cfg.response_length, p_cfg.num_train_epochs) == (4, 0.05, 53, 3)
+    policy, rm, vm = lm(), zoo_reward.MLXRewardModel(lm()), zoo_reward.MLXRewardModel(lm())
+    policy.freeze()
+    policy.layers[0].mlp.down_proj.unfreeze()
+    prompts = [{"input_ids": [2, 3]}] * 16
+    t = trl.PPOTrainer(p_cfg, Tok(), policy, None, rm, prompts, vm)
+    assert t.value_model is vm and t.reward_model is rm and not hasattr(p_cfg, "local_batch_size"), "the caller config stays"
+    assert (t.args.local_batch_size, t.args.num_total_batches) == (8, 6)
+    refused(lambda: trl.PPOTrainer(p_cfg, Tok(), policy, None, rm, prompts, vm, optimizers=(object(), None)), "optimizers")
+    adapted = trl.PPOTrainer(p_cfg, Tok(), lm(), None, rm, prompts, zoo_reward.MLXRewardModel(lm()), peft_config=LoraConfig(r=2, target_modules=["q_proj"]))
+    assert any("lora_a" in name for name, _ in tree_flatten(adapted.policy.trainable_parameters()))
+    native = importlib.import_module("trl.trainer.ppo_config").PPOConfig(output_dir="o", bf16=False, kl_coef=0.2)
+    assert trl.PPOTrainer(native, Tok(), policy, None, rm, prompts, vm).args.kl_coef == 0.2
+    refused(lambda: trl.PPOTrainer(p_cfg, Tok(), "org/repo", None, rm, prompts, vm), "PPOTrainer", "model")
+
+import sys
+saved = zoo_reward.MLXPPOTrainer
+del zoo_reward.MLXPPOTrainer
+trl.RewardTrainer = trl.RewardConfig = None
+unsloth._install_mlx_trl_sft_shim()
+assert issubclass(trl.RewardTrainer, zoo_reward.MLXRewardTrainer) and issubclass(trl.RewardConfig, zoo_reward.MLXRewardConfig), "a zoo without PPO keeps RewardTrainer"
+assert getattr(getattr(trl, "PPOTrainer", None), "_unsloth_mlx_unsupported", True), "and refuses PPOTrainer"
+zoo_reward.MLXPPOTrainer = saved
+
+import pathlib, tempfile
+from unsloth._mlx_trl_all import _install_experimental_ppo
+root = pathlib.Path(tempfile.mkdtemp())
+sys.meta_path[:] = [finder for finder in sys.meta_path if type(finder).__name__ != "_ExperimentalPPOFinder"]
+for name in [name for name in sys.modules if name.startswith("trl.experimental")]:
+    del sys.modules[name]
+trl.__spec__.submodule_search_locations = trl.__path__ = [str(root)]
+(root / "experimental").mkdir()
+_install_experimental_ppo("T", "C")
+refused(lambda: importlib.import_module("trl.experimental.ppo"), "trl.experimental", kind=ImportError)
+(root / "experimental" / "ppo").mkdir(parents=True)
+(root / "experimental" / "ppo" / "__init__.py").write_text("from .ppo_config import PPOConfig\\nfrom .ppo_trainer import PPOTrainer\\nhelper = 'TRL'")
+_install_experimental_ppo("T", "C")
+import trl.experimental.ppo
+from trl.experimental.ppo.ppo_trainer import PPOTrainer
+assert trl.experimental.ppo.helper == "TRL", "its other names stay TRL's"
+assert (trl.experimental.ppo.PPOTrainer, trl.experimental.ppo.PPOConfig, PPOTrainer) == ("T", "C", "T"), "TRL 0.29+ reaches the MLX PPO where CUDA Unsloth maps it"
 """)
 
 

@@ -2,11 +2,14 @@
 # Copyright 2023-present Daniel Han-Chen & the Unsloth team. All rights reserved.
 
 """MLX shims for trl: `trl.__all__` filtered on first read, since filtering resolves every name and imports all of
-trl, and `trl.RewardTrainer` with TRL's signatures over unsloth-zoo's own training loops."""
+trl, and `trl.RewardTrainer` and `trl.PPOTrainer` with TRL's signatures over unsloth-zoo's own training loops."""
 
 import copy
+import importlib.util
+import sys
 import weakref
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 
 from packaging.version import Version
 
@@ -106,6 +109,22 @@ def _reward_positional(trl):
     )
 
 
+_PPO_POSITIONAL = (
+    "args",
+    "processing_class",
+    "model",
+    "ref_model",
+    "reward_model",
+    "train_dataset",
+    "value_model",
+    "data_collator",
+    "eval_dataset",
+    "optimizers",
+    "callbacks",
+    "peft_config",
+)
+
+
 def _trl_version():
     # Read the install, not trl.__version__: touching the module can pull torch.
     try:
@@ -128,6 +147,49 @@ def _refuse_torch_optimizers(name, kwargs):
         )
 
 
+class _ExperimentalPPOFinder:
+    """trl.experimental.ppo's ppo_trainer and ppo_config modules hold the MLX classes; the rest of it stays TRL's."""
+
+    def __init__(self, trainer, config):
+        root = "trl.experimental.ppo"
+        self.contents = {
+            f"{root}.ppo_trainer": {"PPOTrainer": trainer},
+            f"{root}.ppo_config": {"PPOConfig": config},
+        }
+
+    def find_spec(
+        self,
+        name,
+        path = None,
+        target = None,
+    ):
+        if name in self.contents:
+            return importlib.util.spec_from_loader(name, self)
+        return None
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        module.__dict__.update(self.contents[module.__name__])
+
+
+def _install_experimental_ppo(trainer, config):
+    """TRL 0.29+ keeps PPO under trl.experimental.ppo; serve the MLX classes there while TRL ships that package."""
+    trl = sys.modules.get("trl")
+    roots = getattr(getattr(trl, "__spec__", None), "submodule_search_locations", None) or ()
+    if not any((Path(root) / "experimental" / "ppo").is_dir() for root in roots):
+        return
+    finder = _ExperimentalPPOFinder(trainer, config)
+    sys.meta_path[:] = [f for f in sys.meta_path if not isinstance(f, _ExperimentalPPOFinder)]
+    sys.meta_path.insert(0, finder)
+    for name in ("trl.experimental.ppo", *finder.contents):
+        sys.modules.pop(name, None)
+    parent = sys.modules.get("trl.experimental")
+    if parent is not None and hasattr(parent, "ppo"):
+        delattr(parent, "ppo")
+
+
 def build_mlx_trl_standalone_trainers(
     make_config, normalize_init_args, resolve_grad_clip, coerce_training_args
 ):
@@ -138,7 +200,7 @@ def build_mlx_trl_standalone_trainers(
         return {}
     trl = _trl_version()
     reward_positional = _reward_positional(trl)
-    # TRL's own learning-rate defaults: TrainingArguments' before RewardConfig (0.24) set its own.
+    # TRL's own learning-rate defaults: TrainingArguments' before RewardConfig (0.24) and PPOConfig (0.29) set theirs.
     reward_config = make_config(
         "Reward",
         zoo_reward.MLXRewardConfig,
@@ -185,4 +247,29 @@ def build_mlx_trl_standalone_trainers(
                 },
             )
 
-    return {"RewardConfig": reward_config, "RewardTrainer": RewardTrainer}
+    built = {"RewardConfig": reward_config, "RewardTrainer": RewardTrainer}
+    if not hasattr(zoo_reward, "MLXPPOTrainer"):
+        return built
+    ppo_config = make_config(
+        "PPO", zoo_reward.MLXPPOConfig, 3e-6 if trl is None or trl >= Version("0.29.0") else 5e-5
+    )
+
+    class PPOTrainer(zoo_reward.MLXPPOTrainer):
+        """TRL's PPOTrainer on MLX; the reward and value models are MLX reward models (load_reward_model reads one)."""
+
+        def __init__(self, *args, **kwargs):
+            kwargs = normalize_init_args(args, kwargs, _PPO_POSITIONAL)
+            kwargs["args"] = coerce(kwargs.get("args"), ppo_config, zoo_reward.MLXPPOConfig)
+            for key in ("model", "ref_model"):
+                if isinstance(kwargs.get(key), str):
+                    raise NotImplementedError(
+                        f"Unsloth MLX: PPOTrainer needs {key} loaded with FastLanguageModel.from_pretrained, not a name."
+                    )
+            super().__init__(**kwargs)
+
+    # TRL 0.29 moved PPO to trl.experimental (deprecated at the top level since 0.26), as CUDA Unsloth maps it.
+    if trl is not None and trl >= Version("0.29.0"):
+        _install_experimental_ppo(PPOTrainer, ppo_config)
+    else:
+        built.update({"PPOConfig": ppo_config, "PPOTrainer": PPOTrainer})
+    return built
