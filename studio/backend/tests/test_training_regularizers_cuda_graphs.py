@@ -248,8 +248,8 @@ def test_route_admits_regularizers_on_supervised_runs():
     assert _route_refusal(**REGULARIZERS) is None
     assert _route_refusal(training_type = "Continued Pretraining", **REGULARIZERS) is None
     assert _route_refusal(is_dataset_image = True, label_smoothing_factor = 0.1) is None
+    assert _route_refusal(mlx = True, **REGULARIZERS) is None
     # Unset never refuses, even where the regularizers do not apply.
-    assert _route_refusal(mlx = True) is None
     assert _route_refusal(is_embedding = True, neftune_noise_alpha = 0) is None
 
 
@@ -263,11 +263,6 @@ def test_route_admits_regularizers_on_supervised_runs():
 def test_route_refuses_regularizers_on_unsupported_runs(kw, where):
     detail = _route_refusal(label_smoothing_factor = 0.1, **kw)
     assert detail and where in detail and "label_smoothing_factor" in detail
-
-
-def test_route_refuses_regularizers_on_mlx():
-    detail = _route_refusal(mlx = True, neftune_noise_alpha = 5)
-    assert detail and "MLX" in detail and "neftune_noise_alpha" in detail
 
 
 def test_route_refuses_regularizers_on_rl_runs():

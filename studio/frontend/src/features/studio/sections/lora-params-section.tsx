@@ -145,7 +145,7 @@ export function LoraParamsSection(): ReactElement | null {
             max={0.5}
             step={0.01}
           />
-          {!store.isDecision && !store.isEmbedding && deviceType !== "mac" && (
+          {!store.isDecision && !store.isEmbedding && (
             <ParamsRow
               label={t("studio.params.loraPlusRatio")}
               tooltip={t("studio.params.loraPlusRatioTooltip")}

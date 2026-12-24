@@ -91,6 +91,7 @@ def _load_worker_module():
         for name in (
             "package_installs_offline_env",
             "redact_url_credentials",
+            "xformers_requires_mslk",
             "xformers_wheel_url",
         ):
             setattr(wheel_utils, name, lambda *_args, **_kwargs: None)
@@ -939,6 +940,37 @@ def test_mlx_trainer_config_forwards_set_adam_betas_only():
     assert configs[0]["adam_beta2"] == 0.99
     # Unset stays out so zoo keeps each optimizer's own default (Lion's is 0.9 / 0.99).
     assert "adam_beta1" not in configs[0]
+
+
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        ({"loraplus_lr_ratio": 16}, {"lora_plus_ratio": 16.0}),
+        ({"label_smoothing_factor": 0.1}, {"label_smoothing_factor": 0.1}),
+        ({"neftune_noise_alpha": 5}, {"neftune_noise_alpha": 5.0}),
+        ({"loraplus_lr_ratio": None, "neftune_noise_alpha": 0}, {}),
+    ],
+)
+def test_mlx_trainer_config_forwards_loraplus_and_regularizers(config, expected):
+    configs, _ = _exec_trainer_config(False, None, config)
+    names = ("lora_plus_ratio", "label_smoothing_factor", "neftune_noise_alpha")
+    assert {k: v for k, v in configs[0].items() if k in names} == expected
+
+
+@pytest.mark.parametrize("zoo_refuses", [True, False])
+def test_mlx_label_smoothing_on_images_follows_the_installed_zoo(monkeypatch, zoo_refuses):
+    mlx = types.ModuleType("unsloth_zoo.mlx")
+    mlx.trainer = types.SimpleNamespace(
+        **({"_validate_label_smoothing": None} if zoo_refuses else {})
+    )
+    monkeypatch.setitem(sys.modules, "unsloth_zoo", types.ModuleType("unsloth_zoo"))
+    monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx", mlx)
+    _worker._check_mlx_label_smoothing({"label_smoothing_factor": 0})
+    if zoo_refuses:
+        with pytest.raises(ValueError, match = "label_smoothing_factor"):
+            _worker._check_mlx_label_smoothing({"label_smoothing_factor": 0.1})
+    else:
+        _worker._check_mlx_label_smoothing({"label_smoothing_factor": 0.1})
 
 
 def test_mlx_slice_reads_a_stream_lazily():

@@ -126,3 +126,20 @@ def test_mlx_streams_a_hub_dataset(tmp_path):
         dataset_streaming = True,
     )
     assert any("Streaming dataset" in s for s in events.statuses())
+
+
+def test_mlx_loraplus_and_regularizers_change_the_run(tmp_path):
+    settings = {"loraplus_lr_ratio": 64, "label_smoothing_factor": 0.2, "neftune_noise_alpha": 50}
+
+    def losses(name, **overrides):
+        events, _ = _train(tmp_path, name, max_steps = 3, **overrides)
+        assert not events.of("warning"), events.of("warning")
+        return [e["loss"] for e in events.of("progress") if e.get("loss") is not None]
+
+    plain = losses("plain")
+    assert losses("again") == plain
+    for key, value in settings.items():
+        changed = losses(key, **{key: value})
+        # LoRA+ first shows after an update; the other two act on the first loss.
+        assert changed[-1] != plain[-1], key
+        assert (changed[0] == plain[0]) == (key == "loraplus_lr_ratio"), (key, changed, plain)

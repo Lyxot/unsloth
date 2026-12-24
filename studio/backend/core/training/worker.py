@@ -2873,6 +2873,21 @@ def _normalize_mlx_studio_optimizer(value):
         return opt
 
 
+def _check_mlx_label_smoothing(config: dict) -> None:
+    """zoo refuses label smoothing on image and audio batches only once training starts, after the model download."""
+    factor = config.get("label_smoothing_factor")
+    if not factor:
+        return
+    from unsloth_zoo.mlx import trainer as mlx_trainer
+
+    # Gone from a zoo that smooths vision labels too.
+    if hasattr(mlx_trainer, "_validate_label_smoothing"):
+        raise ValueError(
+            "label_smoothing_factor is not supported for image or audio datasets on Apple Silicon (MLX) "
+            "yet. Leave it unset."
+        )
+
+
 def _mlx_drop_vision_kwargs(use_lora: bool, text_dataset: bool) -> dict:
     """Skip reading a VLM's vision tower for text-only LoRA, on a zoo that trains and saves adapters without it."""
     if not (use_lora and text_dataset):
@@ -3405,11 +3420,10 @@ def _run_mlx_training(
         message = "LoftQ is not supported for MLX training yet."
         _send("error", error = message)
         raise NotImplementedError(message)
-    for key, label in (("use_pissa", "PiSSA"), ("loraplus_lr_ratio", "LoRA+ (loraplus_lr_ratio)")):
-        if config.get(key) not in (None, False):
-            message = f"{label} is not supported for MLX training yet."
-            _send("error", error = message)
-            raise NotImplementedError(message)
+    if config.get("use_pissa"):
+        message = "PiSSA is not supported for MLX training yet."
+        _send("error", error = message)
+        raise NotImplementedError(message)
     if config.get("is_embedding"):
         message = "Embedding model training is not supported for MLX training yet."
         _send("error", error = message)
@@ -3435,6 +3449,8 @@ def _run_mlx_training(
     is_dataset_audio = bool(config.get("is_dataset_audio", False)) and not (
         is_cpt or config.get("format_type") == "raw"
     )
+    if is_dataset_image or is_dataset_audio:
+        _check_mlx_label_smoothing(config)
     from utils.models import detect_audio_type
 
     audio_type = (
@@ -4108,6 +4124,14 @@ def _run_mlx_training(
     for key in ("adam_beta1", "adam_beta2"):
         if key in _supported_fields and config.get(key) is not None:
             mlx_config_kwargs[key] = float(config[key])
+    # zoo spells 0 as off, which is also its default.
+    for key, field in (
+        ("loraplus_lr_ratio", "lora_plus_ratio"),
+        ("label_smoothing_factor", "label_smoothing_factor"),
+        ("neftune_noise_alpha", "neftune_noise_alpha"),
+    ):
+        if config.get(key):
+            mlx_config_kwargs[field] = float(config[key])
     if "save_total_limit" in _supported_fields:
         mlx_config_kwargs["save_total_limit"] = int(config.get("save_total_limit", 2) or 0)
     if "report_grad_norm" in _supported_fields:
@@ -4230,6 +4254,7 @@ def _run_mlx_training(
         start_step = _checkpoint_state(Path(resume_from_checkpoint)) or 0
 
     session_eta = SessionEta()
+    neftune_unchecked = [bool(config.get("neftune_noise_alpha"))]
 
     def _on_step(
         step,
@@ -4242,6 +4267,17 @@ def _run_mlx_training(
         num_tokens,
         grad_norm = None,
     ):
+        if neftune_unchecked[0]:
+            neftune_unchecked[0] = False
+            # zoo only prints when it cannot add the noise, which some vision models rule out.
+            if getattr(trainer, "_neftune_emb", None) is None:
+                _send(
+                    "warning",
+                    message = (
+                        f"NEFTune (neftune_noise_alpha) does not work with {model_name} on Apple "
+                        "Silicon (MLX), so this run trains without it."
+                    ),
+                )
         eta = session_eta(elapsed, step, start_step, total) or 0
         _send(
             "progress",

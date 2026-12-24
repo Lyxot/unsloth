@@ -7,6 +7,7 @@ import textwrap
 from types import SimpleNamespace
 
 import core.training.worker as _worker
+import pytest
 from datasets import Dataset
 
 _TREE = ast.parse(textwrap.dedent(inspect.getsource(_worker._run_mlx_training)))
@@ -47,14 +48,20 @@ def _run_step_callback(
     state_epoch,
     rows = 0,
     max_train_rows = None,
+    kind = "progress",
+    config = None,
+    embedding = None,
 ):
     block = compile(ast.Module(body = _step_callback_block(), type_ignores = []), "<on_step>", "exec")
     events = []
     trainer = _StubMLXTrainer()
+    trainer._neftune_emb = embedding
     namespace = dict(vars(_worker))
     namespace.update(
         {
             "trainer": trainer,
+            "config": config or {},
+            "model_name": "org/model",
             "resume_from_checkpoint": None,
             "slice_start": None,
             "slice_end": None,
@@ -70,7 +77,7 @@ def _run_step_callback(
     exec(block, namespace)
     namespace["_slice"](Dataset.from_dict({"text": ["row"] * rows}))
     trainer.train(step, state_epoch)
-    return [kw for kind, kw in events if kind == "progress"]
+    return [kw for event_type, kw in events if event_type == kind]
 
 
 def test_mlx_step_callback_reports_the_trainer_epoch():
@@ -89,6 +96,16 @@ def test_mlx_step_callback_counts_a_bounded_run_over_the_whole_dataset():
     progress = _run_step_callback(60, 2.0, rows = 1000, max_train_rows = 250)
 
     assert progress[0]["epoch"] == 0.5
+
+
+@pytest.mark.parametrize(
+    "alpha, embedding, warned", [(5, None, True), (5, object(), False), (None, None, False)]
+)
+def test_mlx_run_says_when_neftune_cannot_reach_the_model(alpha, embedding, warned):
+    warnings = _run_step_callback(
+        1, None, kind = "warning", config = {"neftune_noise_alpha": alpha}, embedding = embedding
+    )
+    assert ["org/model" in w["message"] for w in warnings] == [True] * warned
 
 
 def test_mlx_training_streams_only_a_streamed_hf_dataset():

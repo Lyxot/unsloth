@@ -1530,11 +1530,6 @@ def _validate_training_platform(request: TrainingStartRequest) -> None:
             status_code = 400,
             detail = "PiSSA is not supported for MLX training yet.",
         )
-    if request.loraplus_lr_ratio is not None:
-        raise HTTPException(
-            status_code = 400,
-            detail = "LoRA+ (loraplus_lr_ratio) is not supported for MLX training yet.",
-        )
 
 
 def _validate_low_precision_platform(request: TrainingStartRequest, training_kwargs: dict) -> None:
@@ -1597,11 +1592,7 @@ def _validate_regularizers(request: TrainingStartRequest) -> None:
     ]
     if not active:
         return
-    from core.training.training import should_use_mlx_training_backend
-
-    if should_use_mlx_training_backend():
-        where = "MLX training"
-    elif request.is_embedding:
+    if request.is_embedding:
         where = "embedding model training"
     elif request.is_decision:
         where = "decision model training"
