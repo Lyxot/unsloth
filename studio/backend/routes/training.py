@@ -2608,9 +2608,7 @@ def _validate_preference_request(request: TrainingStartRequest) -> None:
 
     label = request.rl_method.upper()
     settings = request.preference
-    if should_use_mlx_training_backend():
-        raise _grpo_refusal(f"{label} training is not available on Apple Silicon (MLX) yet.")
-    if getattr(_hw.DEVICE, "value", None) == "cpu":
+    if not should_use_mlx_training_backend() and getattr(_hw.DEVICE, "value", None) == "cpu":
         raise _grpo_refusal(f"{label} training needs a GPU; this Studio trains on the CPU.")
     if request.is_embedding or request.is_decision:
         raise _grpo_refusal(

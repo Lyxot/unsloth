@@ -1755,10 +1755,15 @@ def test_supervised_and_grpo_runs_carry_no_preference_settings():
     assert grpo["rl_method"] == "grpo" and grpo["preference"] is None
 
 
+@pytest.mark.parametrize("method", ["dpo", "orpo", "kto"])
+def test_route_admits_preference_runs_on_apple_silicon(method):
+    captured = _start(_request(training_type = method.upper()), device = "mlx", mlx = True)
+    assert captured["rl_method"] == method
+
+
 @pytest.mark.parametrize(
     "kwargs, start_kw, expected",
     [
-        ({}, {"mlx": True}, "Apple Silicon"),
         ({}, {"device": "cpu"}, "needs a GPU"),
         ({"is_embedding": True}, {}, "embedding and decision"),
         ({"is_dataset_image": True}, {}, "text pairs only"),

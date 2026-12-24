@@ -134,6 +134,7 @@ from .grpo import (
     total_grpo_steps,
 )
 from .preference import (
+    left_out_message,
     prepare_pairs,
     PreferenceConfigError,
     fit_rows_with_tools,
@@ -6321,11 +6322,7 @@ class UnslothTrainer:
                         train_dataset, tokenizer, config_args, preference.get("max_prompt_length")
                     )
                 if too_long:
-                    self._record_warning(
-                        f"Left out {too_long:,} rows: their tools, prompt and answer are longer than the context "
-                        f"length ({self.max_seq_length:,} tokens) or the maximum prompt length. Raise it to train "
-                        "on them."
-                    )
+                    self._record_warning(left_out_message(too_long, self.max_seq_length))
             trainer_kwargs = {
                 "model": self.model,
                 "args": build_training_args(config_cls, **config_args),

@@ -700,6 +700,13 @@ def fit_rows_with_tools(
     return (dataset.select(kept) if dropped else dataset), dropped
 
 
+def left_out_message(rows: int, max_seq_length: int) -> str:
+    return (
+        f"Left out {rows:,} rows: their tools, prompt and answer are longer than the context length "
+        f"({max_seq_length:,} tokens) or the maximum prompt length. Raise it to train on them."
+    )
+
+
 def skipped_rows(dataset, mapped, method: str, columns: dict) -> int:
     """Rows of `dataset` that build_preference_dataset left out."""
     per_row = 2 if method == "kto" and "completion" not in columns else 1

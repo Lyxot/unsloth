@@ -4459,7 +4459,7 @@ def _run_mlx_training(
 
     trainer.save_model = _skip_internal_final_save
     try:
-        # zoo renders GRPO prompts inside train().
+        # zoo renders GRPO prompts and preference pairs inside train().
         with nullcontext() if rl is None else rl.rendering():
             trainer.train(resume_from_checkpoint = checked_resume_checkpoint(resume_from_checkpoint))
     finally:
