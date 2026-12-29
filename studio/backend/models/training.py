@@ -1075,6 +1075,9 @@ class TrainingStartRequest(BaseModel):
     finetune_language_layers: bool = Field(True, description = "Finetune language layers")
     finetune_attention_modules: bool = Field(True, description = "Finetune attention modules")
     finetune_mlp_modules: bool = Field(True, description = "Finetune MLP modules")
+    rl_auto_media: bool = Field(
+        False, description = "Check for MLX RL media beyond the dataset preview"
+    )
     is_dataset_image: bool = Field(False, description = "Whether the dataset contains image data")
     is_dataset_audio: bool = Field(False, description = "Whether the dataset contains audio data")
     is_embedding: bool = Field(

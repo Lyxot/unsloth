@@ -1010,11 +1010,21 @@ _MEDIA_WORDS = frozenset(
 
 
 def _is_prose_cell(col_name, value) -> bool:
-    if not isinstance(value, str) or not _is_video_value(value) or len(value.split()) < 2:
+    return (
+        isinstance(value, str) and _is_video_value(value) and is_prose_media_path(col_name, value)
+    )
+
+
+def is_prose_media_path(col_name, value) -> bool:
+    if not isinstance(value, str) or len(value.split()) < 2:
         return False
     words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+", str(col_name))
     if not _MEDIA_WORDS.isdisjoint(word.lower() for word in words):
         return False
+    return not is_media_file_or_share(value)
+
+
+def is_media_file_or_share(value):
     import os
 
     from utils.security.dataset_media import require_readable_media
@@ -1024,12 +1034,12 @@ def _is_prose_cell(col_name, value) -> bool:
     path = value.strip()
     # Opening a share signs Windows in to its host (NTLM); training refuses it with its own message.
     if is_network_share(path):
-        return False
+        return True
     try:
         require_readable_media(path)
     except (OSError, ValueError):
-        return True
-    return not os.path.isfile(path)
+        return False
+    return os.path.isfile(path)
 
 
 def detect_video_columns(sample: dict) -> list:

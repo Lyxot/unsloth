@@ -56,6 +56,7 @@ class MLXRLRun:
         status: Callable[[str], None],
         warn: Callable[[str], None],
         stopped: Callable[[], bool],
+        resize = None,
     ):
         self.method = config["rl_method"]
         self.label = "GRPO" if self.is_grpo else _preference.method_label(self.method)
@@ -65,6 +66,8 @@ class MLXRLRun:
             else {**dict(config.get("preference") or {}), "method": self.method}
         )
         self._config = config
+        self._resize = resize
+        self._media = bool(config.get("is_dataset_image") or config.get("is_dataset_audio"))
         self._status, self._warn, self._stopped = status, warn, stopped
         self._datasets: tuple = ()
         self._tokenizer: Any = None
@@ -79,11 +82,51 @@ class MLXRLRun:
             raise ValueError(
                 "The training dataset has no rows. Add at least one example before starting training."
             )
+        self._sources = []
+        originals = {}
+
+        def text_rows(source):
+            if not self._media or source is None:
+                return source
+            from .mlx_rl_media import media_context_columns
+
+            context = media_context_columns(
+                source, self.settings, self._config.get("custom_format_mapping") or {}
+            )
+            text = source.remove_columns(list(context)) if context else source
+            for name, indices in context.items():
+                if indices:
+                    values = [
+                        None if i in indices else value for i, value in enumerate(source[name])
+                    ]
+                    text = text.add_column(name, values)
+                elif self.is_grpo and name in ("context", "passage", "article"):
+                    # A separate evaluation split reuses the training split's compound selector.
+                    text = text.add_column(name, [None] * len(source))
+            originals[id(text)] = (source, set(context))
+            return text
+
+        def use_columns(source, columns):
+            from .mlx_rl_media import require_text_prompts
+
+            columns = tuple(
+                name for col in columns for name in (col if isinstance(col, tuple) else (col,))
+            )
+            if self._media:
+                original, context = originals[id(source)]
+                self._sources.append((original, columns, context))
+                return
+            require_text_prompts(
+                source, columns, check_standalone = not self.settings.get("prompt_column")
+            )
+
         if self.is_grpo:
             prepared = _grpo.prepare_prompts(
-                dataset,
+                text_rows(dataset),
                 self.settings,
-                eval_dataset = eval_dataset,
+                keep_index = self._media,
+                on_columns = use_columns,
+                eval_dataset = text_rows(eval_dataset),
                 split = split,
                 warn = self._warn,
                 stopped = self._stopped,
@@ -91,9 +134,16 @@ class MLXRLRun:
             if prepared is None:
                 return None
             rows, held_out, detail = prepared
+            if self._media and held_out is not None and eval_dataset is None:
+                self._sources.append(self._sources[0])
         else:
             prepared = _preference.prepare_pairs(
-                dataset, self.settings, warn = self._warn, stopped = self._stopped
+                text_rows(dataset),
+                self.settings,
+                keep_index = self._media,
+                on_columns = use_columns,
+                warn = self._warn,
+                stopped = self._stopped,
             )
             if prepared is None:
                 return None
@@ -109,8 +159,53 @@ class MLXRLRun:
         )
         return rows, held_out
 
+    def _media_rows(
+        self,
+        rows,
+        processor,
+        split,
+        limit = None,
+    ):
+        from .mlx_rl_media import media_rows
+
+        source, columns, context = self._sources[split]
+        examples = media_rows(
+            rows,
+            source,
+            columns,
+            self._config,
+            processor,
+            self._resize,
+            self._status,
+            evaluation = bool(split),
+            context = context,
+        )
+        if limit:
+            from unsloth_zoo.mlx.grpo import _encode_grpo_prompt
+
+            kept = [
+                index
+                for index, row in enumerate(examples)
+                if len(_encode_grpo_prompt(self._tokenizer, row, processor, vision = True)[0])
+                <= limit
+            ]
+            if len(kept) < len(examples):
+                self._warn(
+                    f"Dropped {len(examples) - len(kept)} prompts over max_prompt_length ({limit} tokens including media)."
+                )
+            if not kept and not split:
+                raise ValueError(
+                    "Every prompt exceeds max_prompt_length including media. Raise the prompt limit."
+                )
+            if not kept:
+                return None
+            if hasattr(examples, "select"):
+                return examples.select(kept)
+            return [examples[index] for index in kept]
+        return examples
+
     def rendering(self):
-        return _preference.tool_call_rendering(self._tokenizer, *self._datasets)
+        return _preference.tool_call_rendering(self._renderer, *self._datasets)
 
     def build(self, model, tokenizer, dataset, eval_dataset, base: dict):
         """(trainer, total steps); `base` holds the MLXTrainingConfig fields every run shares."""
@@ -124,9 +219,18 @@ class MLXRLRun:
             raise ValueError(
                 f"{self.label} renders its rows with the model's chat template, and this tokenizer has none."
             )
-        allow_null_thinking(self._tokenizer)
+        self._renderer = (
+            tokenizer
+            if self._media and callable(getattr(tokenizer, "apply_chat_template", None))
+            else self._tokenizer
+        )
+        allow_null_thinking(self._renderer)
         # The worker clears this for text rows, but zoo's rollouts find a vision model's text half by it.
         if getattr(model, "_unsloth_text_only_vlm", False):
+            if self._media:
+                raise ValueError(
+                    "Media prompts need the full vision model. This model loaded as text only."
+                )
             model._is_vlm_model = True
         self._datasets = (dataset, eval_dataset)
         limit, batch, accum = (
@@ -143,14 +247,21 @@ class MLXRLRun:
                 extra["reward_funcs"], kwargs["reward_weights"] = _grpo.build_reward_functions(
                     self.settings.get("rewards") or []
                 )
-                dataset, eval_dataset = _grpo.fit_prompts(
-                    dataset,
-                    eval_dataset,
-                    self._tokenizer,
-                    kwargs["max_prompt_length"],
-                    status = self._status,
-                    warn = self._warn,
-                )
+                if self._media:
+                    dataset = self._media_rows(dataset, tokenizer, 0, kwargs["max_prompt_length"])
+                    if eval_dataset is not None:
+                        eval_dataset = self._media_rows(
+                            eval_dataset, tokenizer, 1, kwargs["max_prompt_length"]
+                        )
+                else:
+                    dataset, eval_dataset = _grpo.fit_prompts(
+                        dataset,
+                        eval_dataset,
+                        self._tokenizer,
+                        kwargs["max_prompt_length"],
+                        status = self._status,
+                        warn = self._warn,
+                    )
                 if eval_dataset is not None:
                     # As on CUDA: one eval batch generates as many completions as one training round.
                     kwargs["per_device_eval_batch_size"] = max(
@@ -165,7 +276,9 @@ class MLXRLRun:
                 if self.method != "kto":
                     # The order CUDA's sampler draws; KTO reads rows in order there too.
                     kwargs["dataset_order"] = "torch_randperm"
-                if "tools" in dataset.column_names:
+                if self._media:
+                    dataset = self._media_rows(dataset, tokenizer, 0)
+                elif "tools" in dataset.column_names:
                     dataset, too_long = _preference.fit_rows_with_tools(
                         dataset, self._tokenizer, kwargs, self.settings.get("max_prompt_length")
                     )

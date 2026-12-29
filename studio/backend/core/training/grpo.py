@@ -1038,22 +1038,35 @@ class _Row:
         return self[name] if name in self.batch else default
 
 
-def map_rows(dataset, rows_of, features: dict, empty: type, desc: str):
+def map_rows(
+    dataset,
+    rows_of,
+    features: dict,
+    empty: type,
+    desc: str,
+    *,
+    keep_index = False,
+):
     """Examples that raise `empty` are left out; the schema is fixed because a batch can yield no rows."""
-    from datasets import Features
+    from datasets import Features, Value
 
+    row_type = _Row
+    if keep_index:
+        from .mlx_rl_media import MediaRow
+        row_type = MediaRow
+        features = {**features, "_source_index": Value("int64")}
     columns = list(dataset.column_names)
 
     def _batch(batch, indices):
         out = {name: [] for name in features}
         for index in range(len(indices)):
             try:
-                rows = rows_of(_Row(batch, index))
+                rows = rows_of(row_type(batch, index))
             except empty:
                 continue
             for row in rows:
                 for name, column in out.items():
-                    column.append(row[name])
+                    column.append(indices[index] if name == "_source_index" else row[name])
         return out
 
     mapped = dataset.map(
@@ -1123,10 +1136,13 @@ def row_tools_kwargs(row: dict) -> dict:
     return {"tools": json.loads(row["tools"])} if row.get("tools") else {}
 
 
+_SYSTEM_COLUMNS = ("system", "system_prompt", "system_instruction")
+
+
 def _row_system_prompt(example: dict, configured: Optional[str], used_columns) -> Optional[str]:
     if configured:
         return configured
-    for name in ("system", "system_prompt", "system_instruction"):
+    for name in _SYSTEM_COLUMNS:
         if name not in used_columns:
             value = example.get(name)
             if isinstance(value, str) and value.strip():
@@ -1260,6 +1276,8 @@ def build_prompt_dataset(
     answer_column: Optional[str] = None,
     system_prompt: Optional[str] = None,
     rewards: Iterable[dict] = (),
+    *,
+    keep_index = False,
 ):
     rewards = list(rewards)
     columns = list(getattr(dataset, "column_names", None) or [])
@@ -1354,7 +1372,12 @@ def build_prompt_dataset(
     if keeps_tools:
         features["tools"] = text
     mapped = map_rows(
-        dataset, lambda row: [_row(row)], features, EmptyPromptError, "Building GRPO prompts"
+        dataset,
+        lambda row: [_row(row)],
+        features,
+        EmptyPromptError,
+        "Building GRPO prompts",
+        keep_index = keep_index,
     )
     selector = choice or pair or prompt_col
     return mapped, selector, answer_col or (prompt_col if answer_from_messages else None)
@@ -1402,6 +1425,8 @@ def prepare_prompts(
     dataset,
     grpo: dict,
     *,
+    keep_index = False,
+    on_columns = None,
     eval_dataset = None,
     split: Optional[Callable] = None,
     warn: Callable[[str], None],
@@ -1413,11 +1438,14 @@ def prepare_prompts(
     system_prompt = grpo.get("system_prompt")
     mapped, prompt_col, answer_col = build_prompt_dataset(
         dataset,
+        keep_index = keep_index,
         prompt_column = grpo.get("prompt_column"),
         answer_column = grpo.get("answer_column"),
         system_prompt = system_prompt,
         rewards = rewards,
     )
+    if on_columns:
+        on_columns(dataset, (prompt_col, answer_col))
     missing = check_answers(dataset, mapped, prompt_col, answer_col, rewards)
     if missing:
         warn(missing)
@@ -1431,12 +1459,15 @@ def prepare_prompts(
         try:
             eval_mapped, _, eval_answer_col = build_prompt_dataset(
                 eval_dataset,
+                keep_index = keep_index,
                 prompt_column = prompt_col,
                 # answer_col == prompt_col means the answer is the last assistant turn, not a column.
                 answer_column = None if answer_col == prompt_col else answer_col,
                 system_prompt = system_prompt,
                 rewards = rewards,
             )
+            if on_columns:
+                on_columns(eval_dataset, (prompt_col, eval_answer_col))
             skipped = len(eval_dataset) - len(eval_mapped)
             if skipped:
                 warn(

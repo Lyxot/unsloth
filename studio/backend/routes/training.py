@@ -1815,6 +1815,7 @@ _RESUME_CHECKPOINT_STRUCTURE_FIELDS = (
     "embedding_learning_rate",
     # A GRPO checkpoint resumes with its saved rewards and generation settings.
     "rl_method",
+    "rl_auto_media",
     "grpo",
     # A DPO / ORPO / KTO checkpoint resumes with its saved method, columns and loss.
     "preference",
@@ -2005,6 +2006,22 @@ def _prepare_resume_resource_provenance(
         model_load_mode,
         overrides,
     )
+
+
+@router.get("/rl-media")
+def get_rl_media(current_subject: str = Depends(get_current_subject)):
+    from core.training.training import should_use_mlx_training_backend
+    from core.training.mlx_rl_media import media_refusal
+
+    methods = ("grpo", "dpo", "kto", "orpo") if should_use_mlx_training_backend() else ()
+    return {
+        kind: [
+            method
+            for method in methods
+            if not media_refusal(method, images = kind == "image", audio = kind == "audio")
+        ]
+        for kind in ("image", "audio")
+    }
 
 
 @router.get("/hardware")
@@ -2517,7 +2534,7 @@ def _grpo_refusal(detail: str) -> HTTPException:
 
 
 def _validate_grpo_request(request: TrainingStartRequest) -> None:
-    """GRPO allows only LoRA of a text or vision model from text prompts, on one GPU process; else a 400."""
+    """GRPO allows only LoRA of a text or vision model, on one GPU process; else a 400."""
     if request.rl_method != "grpo":
         return
     from core.training import grpo as _grpo
@@ -2536,9 +2553,16 @@ def _validate_grpo_request(request: TrainingStartRequest) -> None:
             "GRPO trains text generation models; embedding and decision models are not supported."
         )
     if request.is_dataset_image or request.is_dataset_audio:
-        raise _grpo_refusal(
-            "GRPO in Studio trains on text prompts only; image and audio datasets are not supported yet."
-        )
+        if should_use_mlx_training_backend():
+            from core.training.mlx_rl_media import media_refusal
+            if message := media_refusal(
+                request.rl_method, images = request.is_dataset_image, audio = request.is_dataset_audio
+            ):
+                raise _grpo_refusal(message)
+        else:
+            raise _grpo_refusal(
+                "GRPO in Studio trains on text prompts only; image and audio datasets are not supported yet."
+            )
     if request.dataset_streaming:
         raise _grpo_refusal("GRPO needs the whole prompt dataset; turn off dataset_streaming.")
     # Evaluation stays off unless eval_steps is set.
@@ -2630,7 +2654,7 @@ def _validate_grpo_admitted(request: TrainingStartRequest, training_kwargs: dict
 
 
 def _validate_preference_request(request: TrainingStartRequest) -> None:
-    """DPO/ORPO/KTO allow only LoRA of a text or vision model from text pairs, one GPU process, no eval yet; else 400."""
+    """DPO/ORPO/KTO allow only LoRA of a text or vision model, one GPU process, no eval yet; else 400."""
     from models.training import PREFERENCE_METHODS
 
     if request.rl_method not in PREFERENCE_METHODS:
@@ -2648,9 +2672,16 @@ def _validate_preference_request(request: TrainingStartRequest) -> None:
             f"{label} trains text generation models; embedding and decision models are not supported."
         )
     if request.is_dataset_image or request.is_dataset_audio:
-        raise _grpo_refusal(
-            f"{label} in Studio trains on text pairs only; image and audio datasets are not supported yet."
-        )
+        if should_use_mlx_training_backend():
+            from core.training.mlx_rl_media import media_refusal
+            if message := media_refusal(
+                request.rl_method, images = request.is_dataset_image, audio = request.is_dataset_audio
+            ):
+                raise _grpo_refusal(message)
+        else:
+            raise _grpo_refusal(
+                f"{label} in Studio trains on text pairs only; image and audio datasets are not supported yet."
+            )
     if request.dataset_streaming:
         raise _grpo_refusal(
             f"{label} needs the whole preference dataset; turn off dataset_streaming."
@@ -3122,6 +3153,10 @@ async def _admit_training_request(
         "gpu_ids": request.gpu_ids,
         "s3_config": request.s3_config.model_dump() if request.s3_config else None,
     }
+    if request.rl_method and request.rl_auto_media:
+        from core.training.training import should_use_mlx_training_backend
+        if should_use_mlx_training_backend():
+            training_kwargs["rl_auto_media"] = True
     training_kwargs.update(resume_overrides)
     if training_kwargs["gguf_file"]:
         # gguf_packed trains on the GGUF's own packed blocks, which have no 4-bit load.

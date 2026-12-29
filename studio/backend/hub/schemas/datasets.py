@@ -11,6 +11,10 @@ from pydantic import BaseModel, Field, model_validator
 class CheckFormatRequest(BaseModel):
     dataset_name: str
     is_vlm: bool = False
+    rl_method: Optional[Literal["grpo", "dpo", "orpo", "kto"]] = None
+    rl_columns: Dict[str, Optional[str]] = Field(default_factory = dict)
+    dataset_slice_start: Optional[int] = Field(None, ge = 0)
+    dataset_slice_end: Optional[int] = Field(None, ge = 0)
     subset: Optional[str] = None
     train_split: Optional[str] = "train"
     prefer_local_cache: bool = False

@@ -586,6 +586,8 @@ def build_preference_dataset(
     dataset,
     method: str,
     settings: Optional[dict] = None,
+    *,
+    keep_index = False,
 ):
     """Map a Hugging Face Dataset to TRL's conversational preference layout; returns (dataset, columns)."""
     from datasets import Value
@@ -623,14 +625,16 @@ def build_preference_dataset(
 
     features = _row_features(dataset, cols, method)
     if "tools" not in columns or "tools" in cols.values():
-        return map_rows(dataset, _rows, features, EmptyRowError, desc), cols
+        return map_rows(dataset, _rows, features, EmptyRowError, desc, keep_index = keep_index), cols
 
     def _rows_with_tools(example):
         tools = tools_cell(example)
         return [{**row, "tools": tools} for row in _rows(example)]
 
     features["tools"] = Value("string")
-    mapped = map_rows(dataset, _rows_with_tools, features, EmptyRowError, desc)
+    mapped = map_rows(
+        dataset, _rows_with_tools, features, EmptyRowError, desc, keep_index = keep_index
+    )
     return mapped, {**cols, "tools": "tools"}
 
 
@@ -696,12 +700,16 @@ def prepare_pairs(
     dataset,
     preference: dict,
     *,
+    keep_index = False,
+    on_columns = None,
     warn: Callable[[str], None],
     stopped: Callable[[], bool] = lambda: False,
 ) -> Optional[tuple]:
     """(rows, which columns were used) for a run, or None once stopped."""
     method = preference.get("method")
-    mapped, columns = build_preference_dataset(dataset, method, preference)
+    mapped, columns = build_preference_dataset(dataset, method, preference, keep_index = keep_index)
+    if on_columns:
+        on_columns(dataset, columns.values())
     if stopped():
         return None
     skipped = skipped_rows(dataset, mapped, method, columns)

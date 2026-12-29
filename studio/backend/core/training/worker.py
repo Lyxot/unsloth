@@ -3485,6 +3485,13 @@ def _run_mlx_training(
     is_dataset_audio = bool(config.get("is_dataset_audio", False)) and not (
         is_cpt or config.get("format_type") == "raw"
     )
+    if config.get("rl_method"):
+        from core.training.mlx_rl_media import media_refusal
+        is_dataset_audio = bool(config.get("is_dataset_audio"))
+        if message := media_refusal(
+            config["rl_method"], images = is_dataset_image, audio = is_dataset_audio
+        ):
+            raise ValueError(message)
     if is_dataset_image or is_dataset_audio:
         _check_mlx_label_smoothing(config)
     from utils.models import detect_audio_type
@@ -3520,6 +3527,7 @@ def _run_mlx_training(
 
     # Fetch the dataset before the model so a dataset error does not wait on the model download.
     _send("status", status_message = "Loading dataset...")
+    auto_media = config.get("rl_auto_media")
     if config.get("is_dataset_audio"):
         # Raw-text runs still read rows carrying the Audio column, so they need the decoder too.
         from utils.datasets.audio_decode import ensure_audio_decoding
@@ -3574,7 +3582,7 @@ def _run_mlx_training(
                 dataset = _load_local(s3_download.files)
             finally:
                 # Rows decode audio from the download in _mlx_audio_rows, after model load.
-                if exit_stack is not None and config.get("is_dataset_audio"):
+                if exit_stack is not None and (config.get("is_dataset_audio") or auto_media):
                     exit_stack.callback(s3_download.cleanup)
                 else:
                     s3_download.cleanup()
@@ -3603,6 +3611,74 @@ def _run_mlx_training(
         )
         return
 
+    slice_start = config.get("dataset_slice_start")
+    slice_end = config.get("dataset_slice_end")
+
+    def _row_bound(vision):
+        limit = max_train_rows_for_config(
+            config,
+            branch_never_packs = vision and not (is_cpt or config.get("format_type") == "raw"),
+            world_size = _data_parallel_world_size(config),
+        )
+        return row_bound_for_resume(resume_from_checkpoint, limit, random_seed)
+
+    # A bracketed split names rows the same way the numeric fields do.
+    mlx_split_names_rows = "[" in (config.get("train_split") or "")
+    # Share of the dataset that one pass over the bounded rows covers.
+    mlx_kept_row_fraction = [1.0]
+
+    def _on_bound(kept, total):
+        mlx_kept_row_fraction[0] = kept / total
+        _send("status", status_message = f"Using {kept} of {total} rows (max_steps run)")
+
+    def _slice(ds):
+        if dataset_streaming:
+            return _slice_streaming_dataset(ds, slice_start, slice_end)
+        if slice_start is not None or slice_end is not None:
+            return slice_dataset_rows(ds, slice_start, slice_end)[0]
+        if mlx_split_names_rows:
+            return ds
+        return bound_dataset_rows(
+            ds,
+            mlx_max_train_rows,
+            mlx_max_train_rows_seed,
+            on_bound = _on_bound,
+        )
+
+    if auto_media:
+        from core.training.mlx_rl_media import dataset_modalities
+        from datasets import Audio
+
+        if any(isinstance(getattr(f, "feature", f), Audio) for f in dataset.features.values()):
+            from utils.datasets.audio_decode import ensure_audio_decoding
+            ensure_audio_decoding()
+
+        # RL never packs. Discover media in exactly the rows the mapper will see.
+        mlx_max_train_rows, mlx_max_train_rows_seed = _row_bound(False)
+        dataset = _slice(dataset)
+        method = config["rl_method"]
+        kinds = dataset_modalities(
+            dataset,
+            method,
+            config.get("grpo" if method == "grpo" else "preference") or {},
+            full = True,
+            mapping = config.get("custom_format_mapping"),
+        )
+        if kinds is not None:
+            if not kinds and (is_dataset_image or is_dataset_audio):
+                _send(
+                    "warning",
+                    message = "The selected training rows contain no media. Training on text only.",
+                )
+            elif kinds and not (is_dataset_image or is_dataset_audio):
+                _send(
+                    "status",
+                    status_message = "Found media beyond the preview. Loading the full processor.",
+                )
+            is_dataset_image = config["is_dataset_image"] = bool(kinds & {"image", "video"})
+            is_dataset_audio = config["is_dataset_audio"] = "audio" in kinds
+            if message := media_refusal(method, images = is_dataset_image, audio = is_dataset_audio):
+                raise ValueError(message)
     _send("status", status_message = f"Loading {model_name}...")
     drop_vision_kwargs = _mlx_drop_vision_kwargs(
         use_lora, not (is_dataset_image or is_dataset_audio)
@@ -3671,6 +3747,8 @@ def _run_mlx_training(
 
     loaded_model_for_provenance = model
     is_vlm = bool((is_dataset_image or is_dataset_audio) and getattr(model, "_is_vlm_model", False))
+    if config.get("rl_method") and is_dataset_image and not is_vlm:
+        raise ValueError("Image and video prompts need a vision model with MLX training support.")
     model._is_vlm_model = is_vlm
     if is_dataset_audio and not is_vlm:
         raise ValueError(_MLX_AUDIO_NEEDS_AUDIO_INPUT_MODEL)
@@ -3775,48 +3853,9 @@ def _run_mlx_training(
         peft_kwargs.update(mlx_dora_kwargs)
         model = FastMLXModel.get_peft_model(model, **peft_kwargs)
 
-    slice_start = config.get("dataset_slice_start")
-    slice_end = config.get("dataset_slice_end")
-
-    # max_steps runs cannot reach the whole dataset; bound rows before mapping.
-    mlx_raw_text_mode = (
-        training_type == "Continued Pretraining" or config.get("format_type") == "raw"
-    )
-    # mlx.launch shards the batch like DDP, so the world size counts.
-    mlx_max_train_rows = max_train_rows_for_config(
-        config,
-        branch_never_packs = is_vlm and not mlx_raw_text_mode,
-        world_size = _data_parallel_world_size(config),
-    )
-    # Resume replays a batch cursor, so the bound must match the checkpoint's marker.
-    mlx_max_train_rows, mlx_max_train_rows_seed = row_bound_for_resume(
-        resume_from_checkpoint, mlx_max_train_rows, random_seed
-    )
-
-    # A bracketed split names rows the same way the numeric fields do.
-    mlx_split_names_rows = "[" in (config.get("train_split") or "")
-    # Share of the dataset that one pass over the bounded rows covers.
-    mlx_kept_row_fraction = [1.0]
-
-    def _on_bound(kept, total):
-        mlx_kept_row_fraction[0] = kept / total
-        _send("status", status_message = f"Using {kept} of {total} rows (max_steps run)")
-
-    def _slice(ds):
-        if dataset_streaming:
-            return _slice_streaming_dataset(ds, slice_start, slice_end)
-        if slice_start is not None or slice_end is not None:
-            return slice_dataset_rows(ds, slice_start, slice_end)[0]
-        if mlx_split_names_rows:
-            return ds
-        return bound_dataset_rows(
-            ds,
-            mlx_max_train_rows,
-            mlx_max_train_rows_seed,
-            on_bound = _on_bound,
-        )
-
-    dataset = _slice(dataset)
+    if not auto_media:
+        mlx_max_train_rows, mlx_max_train_rows_seed = _row_bound(is_vlm)
+        dataset = _slice(dataset)
 
     if not _emit_resource_provenance(
         event_queue,
@@ -3838,6 +3877,7 @@ def _run_mlx_training(
     if config.get("rl_method"):
         rl = MLXRLRun(
             config,
+            resize = vision_image_size,
             status = lambda message: _send("status", status_message = message),
             warn = lambda message: _send("warning", message = message),
             stopped = _is_stop_requested,
@@ -3855,7 +3895,7 @@ def _run_mlx_training(
             )
             return
         dataset, eval_dataset = prepared
-        eval_enabled, format_type, dataset_final_format = False, "", "chatml_messages"
+        eval_enabled = False
     try:
         from utils.datasets import format_and_template_dataset
 
@@ -3866,7 +3906,9 @@ def _run_mlx_training(
         if is_vlm and not is_dataset_audio:
             _mlx_video_preflight(dataset)
 
-        if is_dataset_audio:
+        if rl is not None:
+            format_type, dataset_final_format = "", "chatml_messages"
+        elif is_dataset_audio:
             _send("status", status_message = "Formatting audio dataset...")
             _warn = lambda message: _send("warning", message = message)
             dataset, audio_image_col = _mlx_audio_rows(

@@ -603,10 +603,14 @@ def _format_eta(seconds):
 _MAX_ROW_FETCH_WORKERS = 8
 
 
+def _fetch_row_image_bytes(url):
+    fetch = fetch_opted_in_image_bytes if private_sources_allowed() else fetch_untrusted_image_bytes
+    return fetch(url)
+
+
 def _fetch_row_image(url):
     from io import BytesIO
-    fetch = fetch_opted_in_image_bytes if private_sources_allowed() else fetch_untrusted_image_bytes
-    return open_training_picture(BytesIO(fetch(url)))
+    return open_training_picture(BytesIO(_fetch_row_image_bytes(url)))
 
 
 def _settle_in_order(rows, task, record, num_workers):
@@ -1573,6 +1577,49 @@ def _marker_text(msg):
     return text
 
 
+def training_image_reader(
+    dataset, image_column, first_image, dataset_name, dataset_revision, _notify, account
+):
+    _image_lookup = _repo_image_lookup(
+        dataset, image_column, first_image, dataset_name, dataset_revision, _notify
+    )
+
+    _repo_files = {}  # name -> downloaded file, so that reading a picture again asks no server
+
+    def _resolve_image(image_data):
+        if hasattr(image_data, "size") and hasattr(image_data, "mode"):
+            return image_data
+        if isinstance(image_data, (bytes, bytearray)):
+            image_data = {"bytes": image_data}
+        if isinstance(image_data, str):
+            if image_data.startswith(("http://", "https://")):
+                return _fetch_row_image(image_data)
+            elif _image_lookup is not None and image_data in _image_lookup:
+                from huggingface_hub import hf_hub_download
+                from utils.hf_cache_settings import active_hf_hub_cache
+
+                local_path = _repo_files.get(image_data) or hf_hub_download(
+                    dataset_name,
+                    _image_lookup[image_data],
+                    repo_type = "dataset",
+                    revision = dataset_revision,
+                    cache_dir = active_hf_hub_cache(),
+                )
+                _repo_files[image_data] = local_path
+                return open_training_picture(local_path)
+            else:
+                return open_training_picture(_own_image_path(image_data, account))
+        if isinstance(image_data, dict) and ("bytes" in image_data or "path" in image_data):
+            if image_data.get("bytes"):
+                from io import BytesIO
+                return open_training_picture(BytesIO(image_data["bytes"]))
+            if image_data.get("path"):
+                return open_training_picture(_own_image_path(image_data["path"], account))
+        raise ValueError(f"Cannot resolve image: {type(image_data)}")
+
+    return _resolve_image
+
+
 def convert_sharegpt_with_images_to_vlm_format(
     dataset,
     image_column = "image",
@@ -1613,43 +1660,9 @@ def convert_sharegpt_with_images_to_vlm_format(
             first_image = image_data
             break
 
-    _image_lookup = _repo_image_lookup(
-        dataset, image_column, first_image, dataset_name, dataset_revision, _notify
+    _resolve_image = training_image_reader(
+        dataset, image_column, first_image, dataset_name, dataset_revision, _notify, account
     )
-
-    _repo_files = {}  # name -> downloaded file, so that reading a picture again asks no server
-
-    def _resolve_image(image_data):
-        if hasattr(image_data, "size") and hasattr(image_data, "mode"):
-            return image_data
-        if isinstance(image_data, (bytes, bytearray)):
-            image_data = {"bytes": image_data}
-        if isinstance(image_data, str):
-            if image_data.startswith(("http://", "https://")):
-                return _fetch_row_image(image_data)
-            elif _image_lookup is not None and image_data in _image_lookup:
-                from huggingface_hub import hf_hub_download
-                from utils.hf_cache_settings import active_hf_hub_cache
-
-                local_path = _repo_files.get(image_data) or hf_hub_download(
-                    dataset_name,
-                    _image_lookup[image_data],
-                    repo_type = "dataset",
-                    revision = dataset_revision,
-                    cache_dir = active_hf_hub_cache(),
-                )
-                _repo_files[image_data] = local_path
-                return open_training_picture(local_path)
-            else:
-                return open_training_picture(_own_image_path(image_data, account))
-        if isinstance(image_data, dict) and ("bytes" in image_data or "path" in image_data):
-            if image_data.get("bytes"):
-                from io import BytesIO
-                return open_training_picture(BytesIO(image_data["bytes"]))
-            if image_data.get("path"):
-                return open_training_picture(_own_image_path(image_data["path"], account))
-        raise ValueError(f"Cannot resolve image: {type(image_data)}")
-
     _reader = cell_reader(dataset, image_column, _resolve_image)
 
     def _convert_single_sample(index, sample):

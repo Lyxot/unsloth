@@ -100,9 +100,12 @@ def _check(
     dataset,
     *,
     is_vlm = False,
+    **kwargs,
 ):
     monkeypatch.setattr(formatting, "load_preview_slice", lambda *a, **k: (dataset, len(dataset)))
-    return formatting.check_format_response(CheckFormatRequest(dataset_name = "o/d", is_vlm = is_vlm))
+    return formatting.check_format_response(
+        CheckFormatRequest(dataset_name = "o/d", is_vlm = is_vlm, **kwargs)
+    )
 
 
 @pytest.mark.parametrize("is_vlm", [False, True])
@@ -170,3 +173,32 @@ def test_a_failed_decode_is_not_cached():
         view[0]
     assert view[0] == {"a": 1} and view[0] == {"a": 1}
     assert calls["n"] == 2
+
+
+def test_mlx_preview_recognizes_inline_prompt_media(monkeypatch, decodes):
+    from core.training import training
+    for mac in (True, False):
+        monkeypatch.setattr(training, "should_use_mlx_training_backend", lambda: mac)
+        for kind in ("image_url", "audio", "video_url"):
+            part = {"type": kind, kind: {"url": "sample"}}
+            rows = Dataset.from_list(
+                [
+                    {"prompt": [{"role": "user", "content": [{"text": "Hello"}]}]},
+                    {"prompt": [{"role": "user", "content": [part]}]},
+                ]
+            )
+            rows = rows.add_column("text_prompt", ["a", "b"]).add_column("video", [None, ""])
+            result = _check(monkeypatch, rows, is_vlm = True, rl_method = "grpo")
+            assert result.is_audio == (mac and kind == "audio")
+            assert result.is_image == (mac and kind != "audio")
+            plain = _check(
+                monkeypatch,
+                rows,
+                is_vlm = True,
+                rl_method = "grpo",
+                rl_columns = {"prompt_column": "text_prompt"},
+            )
+            assert not plain.is_audio and not plain.is_image
+            for bounds in ({"dataset_slice_start": 2}, {"dataset_slice_end": 0}):
+                sliced = _check(monkeypatch, rows, is_vlm = True, rl_method = "grpo", **bounds)
+                assert not sliced.is_image and not sliced.is_audio

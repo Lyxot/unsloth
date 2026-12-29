@@ -810,6 +810,20 @@ def check_format_response(
         preview_slice = _decode_preview_rows_once(preview_slice)
 
         result = check_dataset_format(preview_slice, is_vlm = request.is_vlm)
+        if request.rl_method:
+            from core.training.training import should_use_mlx_training_backend
+            if should_use_mlx_training_backend():
+                from core.training.mlx_rl_media import dataset_modalities
+                kinds = dataset_modalities(
+                    preview_slice,
+                    request.rl_method,
+                    request.rl_columns,
+                    start = request.dataset_slice_start or 0,
+                    end = request.dataset_slice_end,
+                )
+                if kinds is not None:
+                    result["is_image"] = bool(kinds & {"image", "video"})
+                    result["is_audio"] = "audio" in kinds
 
         logger.info(
             f"Format check result: requires_mapping={result['requires_manual_mapping']}, format={result['detected_format']}, is_image={result.get('is_image', False)}"

@@ -371,6 +371,7 @@ def _build_training_worker_config(values: dict[str, Any]) -> dict[str, Any]:
         "is_embedding": values.get("is_embedding", False),
         "is_decision": values.get("is_decision", False),
         "rl_method": values.get("rl_method"),
+        **({"rl_auto_media": True} if values.get("rl_auto_media") else {}),
         "grpo": values.get("grpo"),
         "preference": values.get("preference"),
         "model_subfolder": values.get("model_subfolder"),
