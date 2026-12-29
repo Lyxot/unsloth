@@ -361,6 +361,8 @@ def test_gguf_export_keeps_a_gguf_it_could_not_relocate(tmp_path, monkeypatch):
         (True, False, "4-bit (FP4)", None),
         (True, True, "4-bit (FP4)", "merged_4bit"),
         (True, "qat grids", "4-bit (FP4)", "merged_4bit"),
+        (True, "full qat", "4-bit (FP4)", "merged_4bit"),
+        (True, "old zoo", "4-bit (FP4)", None),
         (False, False, "4-bit (FP4)", "merged_4bit"),
         (True, False, "16-bit (FP16)", "merged_16bit"),
     ],
@@ -371,10 +373,12 @@ def test_mlx_quantized_export_refuses_a_vision_model_it_would_save_dense(
     _install_export_backend_stubs(monkeypatch)
     export_mod = _load_module("test_core_export_mlx_vlm", "core/export/export.py", monkeypatch)
     monkeypatch.setattr(export_mod, "resolve_export_write_dir", lambda _value: tmp_path / "out")
+    qat = {"unsloth_mlx_qat_scheme": "int8"} if quantized in ("full qat", "old zoo") else {}
     mlx = types.ModuleType("unsloth_zoo.mlx")
     mlx.utils = types.SimpleNamespace(
         _is_vlm_model = lambda _model: False,
-        _get_model_config = lambda _model: {"vision_config": {}} if vision else {},
+        SUPPORTS_VLM_QAT_EXPORT = quantized != "old zoo",
+        _get_model_config = lambda _model: {"vision_config": {}, **qat} if vision else {},
         _has_vision_config = lambda config: "vision_config" in config,
         _model_has_quantized_module = lambda _model: quantized is True,
     )

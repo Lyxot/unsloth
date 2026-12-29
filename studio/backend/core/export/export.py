@@ -1376,14 +1376,18 @@ def _mlx_saves_vlm_dense(model) -> bool:
     """unsloth-zoo's merged_4bit writes an unquantized vision model at full precision."""
     from unsloth_zoo.mlx import utils as mlx_utils
 
-    vision = mlx_utils._is_vlm_model(model) or mlx_utils._has_vision_config(
-        mlx_utils._get_model_config(model)
-    )
-    # A 16-bit export unpacks the loaded model but keeps the grids of its QAT run, which merged_4bit returns to.
-    quantized = mlx_utils._model_has_quantized_module(model) or getattr(
-        model, "_unsloth_lora_qat_grids", None
-    )
-    return bool(vision) and not quantized
+    config = mlx_utils._get_model_config(model) or {}
+    vision = mlx_utils._is_vlm_model(model) or mlx_utils._has_vision_config(config)
+    if not vision or mlx_utils._model_has_quantized_module(model):
+        return False
+    supports_full_qat = getattr(mlx_utils, "SUPPORTS_VLM_QAT_EXPORT", False)
+    if supports_full_qat and config.get("unsloth_mlx_qat_scheme"):
+        return False
+
+    # Older zoo versions dequantized the live LoRA model and kept the original grids.
+    if getattr(model, "_unsloth_lora_qat_grids", None):
+        return False
+    return True
 
 
 class ExportBackend:
