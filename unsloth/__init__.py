@@ -2071,6 +2071,8 @@ if _IS_MLX:
         "GKD": {"learning_rate": 2e-5},
         "AsyncDistillation": {"logging_steps": 1},
         "GOLD": {"learning_rate": 1e-7},
+        "SDFT": {"learning_rate": 5e-5},
+        "SDPO": {"learning_rate": 5e-5},
     }
     # Defaults TRL changed: stem -> first release, new defaults.
     _MLX_TRL_VERSIONED_DEFAULTS = {
@@ -2189,8 +2191,9 @@ if _IS_MLX:
             if self.preference_kind == "grpo" and args is not None:
                 # Its config resolution is not idempotent, and TRL's fills in both batch knobs zoo requires one of.
                 if overrides or not isinstance(args, (self.config_class, dict, str, os.PathLike)):
+                    stem = self._unsloth_mlx_trainer_name.removesuffix("Trainer")
                     raise NotImplementedError(
-                        "Unsloth MLX: set every GRPO option on a GRPOConfig built after "
+                        f"Unsloth MLX: set every {stem} option on a {stem}Config built after "
                         "`import unsloth`, not on an existing config or the trainer."
                     )
             if isinstance(args, self.config_class) and not overrides:
@@ -2457,6 +2460,42 @@ if _IS_MLX:
             ("teacher_model",),
             False,
         ),
+        (
+            "SDFT",
+            "MLXSDFTTrainer",
+            "MLXSDFTConfig",
+            (
+                "model",
+                "args",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "callbacks",
+                "optimizers",
+                "peft_config",
+            ),
+            (),
+            True,
+        ),
+        (
+            "SDPO",
+            "MLXSDPOTrainer",
+            "MLXSDPOConfig",
+            (
+                "model",
+                "reward_funcs",
+                "args",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "reward_processing_classes",
+                "callbacks",
+                "optimizers",
+                "peft_config",
+            ),
+            ("reward_funcs", "reward_processing_classes"),
+            True,
+        ),
     )
 
     # trl.experimental modules whose trainers MLX maps, by module name.
@@ -2467,6 +2506,8 @@ if _IS_MLX:
         "async_distillation": "AsyncDistillation",
         "gold": "GOLD",
         "iw_opd": "IWOPD",
+        "sdft": "SDFT",
+        "sdpo": "SDPO",
     }
 
     def _mlx_trl_folder(name):
