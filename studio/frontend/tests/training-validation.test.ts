@@ -9,6 +9,9 @@ import { registerBundlerResolver } from "./helpers/kit.ts";
 
 registerBundlerResolver();
 
+const { isTrainingModelTypeSupportedOnDevice } = await import(
+  "../src/features/training/lib/training-methods.ts"
+);
 const { validateS3Source, validateTrainingConfig } = await import(
   "../src/features/training/lib/validation.ts"
 );
@@ -320,6 +323,9 @@ test("training validation rejects non-VLM audio training on MLX", () => {
 });
 
 test("training validation allows audio-capable vision models on MLX with audio data", () => {
+  assert.equal(isTrainingModelTypeSupportedOnDevice("audio", "mac"), true);
+  const audio = { ...validConfig, modelType: "audio" as const, isAudioModel: true, isAudioVlm: true, isDatasetAudio: true };
+  assert.equal(validateTrainingConfig(audio, "mac").ok, true);
   assert.deepEqual(
     validateTrainingConfig(
       {

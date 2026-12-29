@@ -228,11 +228,14 @@ test("Apple Silicon sends QAT at zoo's widths and loads the base itself", () => 
     }
   }
   const vision = { ...CONFIG, isVisionModel: true, qatScheme: "int4" } as TrainingConfigState;
-  assert.equal(mlxQatSupported(vision, mac), false);
+  assert.equal(mlxQatSupported(vision, mac), true);
   for (const trainingMethod of ["grpo", "preference"] as const) {
     assert.equal(mlxQatSupported({ ...CONFIG, trainingMethod }, mac), false);
   }
-  assert.equal(buildTrainingStartPayload(vision, null, mac).qat_scheme, null);
+  assert.equal(buildTrainingStartPayload({ ...vision, isAudioModel: true }, null, mac).qat_scheme, "int4");
+  const audio = { ...vision, isVisionModel: false, isAudioModel: true };
+  assert.equal(mlxQatSupported(audio, mac), false);
+  assert.equal(buildTrainingStartPayload({ ...audio, isAudioVlm: true }, null, mac).qat_scheme, "int4");
   assert.equal(mlxQatSupported(CONFIG, CUDA), false);
   assert.equal(mlxQatSupported(CONFIG, mac, true), false);
 });

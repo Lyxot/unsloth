@@ -151,9 +151,8 @@ export function lowPrecisionSupported(
   return lowPrecisionModelSupported(config);
 }
 
-/** QAT on Apple Silicon (unsloth-zoo's MLX QAT): text models only, and like CUDA not GRPO or preference runs. */
 export function mlxQatSupported(
-  config: LowPrecisionModel & Pick<TrainingConfigState, "trainingMethod" | "isVisionModel">,
+  config: LowPrecisionModel & Pick<TrainingConfigState, "trainingMethod" | "isVisionModel" | "isAudioVlm">,
   system: Pick<SystemInfoResponse, "status" | "device_backend"> | null | undefined,
   cpuTrainingHost = false,
 ): boolean {
@@ -163,15 +162,17 @@ export function mlxQatSupported(
     system.device_backend === "mlx" &&
     config.trainingMethod !== "grpo" &&
     config.trainingMethod !== "preference" &&
-    !config.isVisionModel &&
-    lowPrecisionModelSupported(config)
+    lowPrecisionModelSupported(config, config.isVisionModel || config.isAudioVlm)
   );
 }
 
-function lowPrecisionModelSupported(config: LowPrecisionModel): boolean {
+function lowPrecisionModelSupported(
+  config: LowPrecisionModel,
+  allowAudioInput = false,
+): boolean {
   return !(
     config.isEmbeddingModel ||
-    config.isAudioModel ||
+    (config.isAudioModel && !allowAudioInput) ||
     config.modelType === "embeddings" ||
     config.modelType === "decision" ||
     (config.trainingGguf != null && config.trainingGguf.model === config.selectedModel)
@@ -235,6 +236,7 @@ export function lowPrecisionPayload(
     | "trainingGguf"
     | "selectedModel"
     | "isVisionModel"
+    | "isAudioVlm"
   >,
   system: Parameters<typeof int8FullFinetuningSupported>[1] = null,
   cpuTrainingHost = false,

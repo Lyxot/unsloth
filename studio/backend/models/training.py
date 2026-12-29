@@ -982,10 +982,10 @@ class TrainingStartRequest(BaseModel):
     ] = Field(
         None,
         description = (
-            "Quantization-aware training: fake quantize the weights in this scheme while training so the "
-            "model keeps its accuracy once quantized to it. LoRA passes it to get_peft_model, Full "
-            "Finetuning to from_pretrained. Needs a 16-bit base (load_in_4bit false or left out); Apple Silicon "
-            "(MLX) LoRA QAT loads the base at the scheme's width itself. null = off"
+            "Simulate weight quantization during training. Leave load_in_4bit false or unset. "
+            "Full Finetuning passes the scheme to from_pretrained. LoRA passes it to get_peft_model "
+            "and uses a 16-bit base except on Apple Silicon, where MLX loads it at the requested width. "
+            "MLX supports int4, int8, nvfp4 and mxfp8 for text and multimodal input. null = off"
         ),
     )
     qat_distill: Optional[float] = Field(
@@ -1259,6 +1259,9 @@ class TrainingStartRequest(BaseModel):
             ("is_decision", "decision models"),
             ("is_dataset_audio", "audio training"),
         ):
+            if flag == "is_dataset_audio" and qat is not None:
+                # The platform validator distinguishes MLX input audio from CUDA.
+                continue
             if getattr(self, flag, False):
                 raise ValueError(f"{chosen} is not available for {label}.")
         if "load_in_4bit" in self.model_fields_set and self.load_in_4bit:

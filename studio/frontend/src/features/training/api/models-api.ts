@@ -98,6 +98,7 @@ export interface ModelConfigResponse {
   decision_checkpoints?: DecisionCheckpoint[] | null;
   decision_layout?: DecisionLayout | null;
   is_audio: boolean;
+  audio_type?: string | null;
   // False means tokenizer_config.json was unreadable: is_audio unknown.
   audio_type_known?: boolean;
   is_lora: boolean;

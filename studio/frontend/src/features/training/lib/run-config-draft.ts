@@ -87,6 +87,7 @@ export function runConfigDraftSelections(
       : null,
     isVisionModel: modelType === "vision",
     isAudioModel: modelType === "audio",
+    isAudioVlm: false,
     isEmbeddingModel: modelType === "embeddings",
     projectName: stringValue(config.project_name) ?? "",
     trainingMethod:

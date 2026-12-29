@@ -94,6 +94,8 @@ def test_refuses_precision_with_qat():
 def test_refuses_models_without_the_option(flag):
     with pytest.raises(ValidationError, match = "not available"):
         _request(lora_base_precision = "nvfp4", **{flag: True})
+    if flag == "is_dataset_audio":
+        return
     with pytest.raises(ValidationError, match = "not available"):
         _request(qat_scheme = "int4", **{flag: True})
 
@@ -185,6 +187,9 @@ def test_platform_refusals(platform, field, value):
     platform(hw.DeviceType.CUDA)
     _validate_low_precision_platform(request, {})
     _validate_low_precision_platform(request, {"parallel": {"launcher": "single_process"}})
+    if field == "qat_scheme":
+        with pytest.raises(HTTPException, match = "not available"):
+            _validate_low_precision_platform(_request(qat_scheme = value, is_dataset_audio = True), {})
     with pytest.raises(HTTPException, match = "GGUF"):
         _validate_low_precision_platform(request, {"gguf_file": "model-Q4_K_M.gguf"})
     with pytest.raises(HTTPException, match = "one process"):
@@ -197,6 +202,7 @@ def test_mlx_runs_qat_at_zoo_widths(platform, scheme):
     from utils.hardware import hardware as hw
 
     platform(hw.DeviceType.MLX)
+    _validate_low_precision_platform(_request(qat_scheme = scheme, is_dataset_audio = True), {})
     for e in ({}, {"training_type": "Full Finetuning"}, {"use_dora": True, "lora_dropout": 0.1}):
         _validate_low_precision_platform(_request(qat_scheme = scheme, **e), {})
 

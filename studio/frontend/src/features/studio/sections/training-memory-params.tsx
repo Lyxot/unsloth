@@ -169,6 +169,7 @@ export function TrainingMemoryParams(): ReactElement {
       isVisionModel: state.isVisionModel,
       isEmbeddingModel: state.isEmbeddingModel,
       isAudioModel: state.isAudioModel,
+      isAudioVlm: state.isAudioVlm,
       isDecision: state.modelType === "decision",
       modelType: state.modelType,
       isDatasetImage: state.isDatasetImage,

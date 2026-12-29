@@ -47,11 +47,12 @@ export function getTrainingMethodLabel(
 export function isTrainingModelTypeSupportedOnDevice(
   modelType: ModelType | null,
   deviceType?: string,
+  isAudioVlm?: boolean,
 ): boolean {
-  return (
-    deviceType !== "mac" ||
-    (modelType !== "audio" && modelType !== "embeddings")
-  );
+  if (deviceType !== "mac") return true;
+  // The picker knows only the broad type. Start checks the resolved audio capability.
+  if (modelType === "audio") return isAudioVlm !== false;
+  return modelType !== "embeddings";
 }
 
 export function isTrainingLoraVariantSupportedOnDevice(

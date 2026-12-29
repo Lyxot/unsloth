@@ -30,7 +30,8 @@ function isTrainingConfigSupportedOnDevice(
   config: TrainingConfigState,
   deviceType?: string,
 ): boolean {
-  if (!isTrainingModelTypeSupportedOnDevice(config.modelType, deviceType)) {
+  const audioVlm = config.isAudioModel && (config.isVisionModel || config.isAudioVlm === true);
+  if (!isTrainingModelTypeSupportedOnDevice(config.modelType, deviceType, audioVlm)) {
     return false;
   }
   if (
@@ -45,8 +46,6 @@ function isTrainingConfigSupportedOnDevice(
   if (deviceType !== "mac") {
     return true;
   }
-  // MLX trains audio only as input to an audio-capable vision-language model (Gemma 3n/4).
-  const audioVlm = config.isVisionModel && config.isAudioModel;
   return !(
     config.isEmbeddingModel ||
     (hasChatAudioRows(config, deviceType) && !audioVlm)

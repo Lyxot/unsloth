@@ -1531,7 +1531,9 @@ def _validate_low_precision_platform(request: TrainingStartRequest, training_kwa
         else f"full_finetuning_precision '{full_precision}'"
     )
     reason = None
-    if (
+    if request.is_dataset_audio and hardware.DEVICE != hardware.DeviceType.MLX:
+        reason = "is not available for audio training"
+    elif (
         hardware.DEVICE == hardware.DeviceType.MLX
         and precision == "default"
         and full_precision == "default"
@@ -1545,13 +1547,14 @@ def _validate_low_precision_platform(request: TrainingStartRequest, training_kwa
         reason = "runs on NVIDIA GPUs only (the int8 kernels are CUDA Triton)"
     elif precision == "fp8_lora" and (refusal := _core_lora_precision_refusal("fp8_lora")):
         reason = f"cannot run on this GPU: {refusal}"
-    elif training_kwargs.get("gguf_file"):
-        reason = "cannot train a GGUF file, whose packed blocks are already the frozen base"
-    elif (training_kwargs.get("parallel") or {}).get("launcher") == "multi_process":
-        reason = (
-            "runs in one process only in Studio; pick parallel_mode 'single' or 'layer_split', "
-            "or lora_base_precision 'default' and no qat_scheme"
-        )
+    if not reason:
+        if training_kwargs.get("gguf_file"):
+            reason = "cannot train a GGUF file, whose packed blocks are already the frozen base"
+        elif (training_kwargs.get("parallel") or {}).get("launcher") == "multi_process":
+            reason = (
+                "runs in one process only in Unsloth Studio. Pick parallel_mode 'single' or 'layer_split', "
+                "or lora_base_precision 'default' and no qat_scheme"
+            )
     if reason:
         raise HTTPException(status_code = 400, detail = f"{chosen} {reason}.")
 

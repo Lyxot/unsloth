@@ -444,6 +444,7 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
                 isVisionModel: modelDetails.is_vision,
                 isEmbeddingModel: !!modelDetails.is_embedding,
                 isAudioModel: !!modelDetails.is_audio,
+                isAudioVlm: modelDetails.audio_type === "audio_vlm",
                 audioCapabilityUnknown: modelDetails.audio_type_known === false,
                 isLoadingModelDefaults: false,
                 isCheckingVision: false,
@@ -737,6 +738,7 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
               isVisionModel: modelDetails.is_vision,
               isEmbeddingModel: isEmbedding,
               isAudioModel: isAudio,
+              isAudioVlm: modelDetails.audio_type === "audio_vlm",
               audioCapabilityUnknown: modelDetails.audio_type_known === false,
               isLoadingModelDefaults: autoSelectionPromise !== null,
               isCheckingVision: false,
@@ -1192,6 +1194,7 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
           approvedRemoteCodeFingerprint?: string | null;
           isVisionModel?: boolean;
           isAudioModel?: boolean;
+          isAudioVlm?: boolean;
           audioCapabilityUnknown?: boolean;
           isEmbeddingModel?: boolean;
           modelDefaultsAppliedFor?: string | null;
@@ -1221,6 +1224,7 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
           patch.isVisionModel =
             options?.isVision ?? effectiveModelType === "vision";
           patch.audioCapabilityUnknown = false;
+          patch.isAudioVlm = false;
           patch.isAudioModel =
             options?.isAudio ?? effectiveModelType === "audio";
           patch.isEmbeddingModel =
@@ -1251,6 +1255,7 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
             isVisionModel: false,
             isEmbeddingModel: false,
             isAudioModel: false,
+            isAudioVlm: false,
             audioCapabilityUnknown: false,
             isDatasetAudio: false,
             isLoadingModelDefaults: false,
