@@ -30,6 +30,8 @@ interface BackendTrainingDefaults {
   preference?: unknown;
   preference_method?: unknown;
   weight_decay?: number;
+  neftune_noise_alpha?: number;
+  label_smoothing_factor?: number;
   random_seed?: number;
   offload_layers?: number | "auto";
   offload_vram_gb?: number | null;

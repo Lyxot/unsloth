@@ -5999,6 +5999,7 @@ export const it = {
         "Numero di campioni elaborati per step. Un batch più grande richiede più VRAM.",
       gradAccum: "Accumulo del gradiente",
       gradAccumTooltip: "Simula batch più grandi senza VRAM aggiuntiva.",
+      labelSmoothing: "Smussamento delle etichette",
       weightDecay: "Decadimento dei pesi",
       weightDecayTooltip: "Regolarizzazione L2 per evitare l'overfitting.",
       warmupSteps: "Step di warmup",

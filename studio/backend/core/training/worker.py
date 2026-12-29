@@ -2821,18 +2821,34 @@ def _normalize_mlx_studio_optimizer(value):
 
 
 def _check_mlx_label_smoothing(config: dict) -> None:
-    """zoo refuses label smoothing on image and audio batches only once training starts, after the model download."""
-    factor = config.get("label_smoothing_factor")
-    if not factor:
+    if not config.get("label_smoothing_factor"):
         return
-    from unsloth_zoo.mlx import trainer as mlx_trainer
+    import inspect
+    from unsloth_zoo.mlx import utils as mlx_utils
 
-    # Gone from a zoo that smooths vision labels too.
-    if hasattr(mlx_trainer, "_validate_label_smoothing"):
+    loss = getattr(mlx_utils, "make_vlm_baseline_loss_fn", None)
+    if loss is None or "label_smoothing" not in inspect.signature(loss).parameters:
         raise ValueError(
-            "label_smoothing_factor is not supported for image or audio datasets on Apple Silicon (MLX) "
-            "yet. Leave it unset."
+            "label_smoothing_factor on images, video or audio needs a newer unsloth-zoo "
+            "on Apple Silicon (MLX). Update Unsloth or leave it unset."
         )
+
+
+def _require_mlx_neftune(trainer, model_name):
+    install = getattr(trainer, "_install_neftune", None)
+    if not callable(install):
+        raise ValueError("NEFTune on Apple Silicon needs a newer unsloth-zoo.")
+
+    # Zoo can skip an incompatible embedding at train() time with only a print.
+    def checked_install():
+        install()
+        if getattr(trainer, "_neftune_emb", None) is None:
+            raise ValueError(
+                f"NEFTune could not add noise to {model_name}'s embeddings on Apple Silicon. "
+                "Leave neftune_noise_alpha unset to train this model."
+            )
+
+    trainer._install_neftune = checked_install
 
 
 def _mlx_drop_vision_kwargs(use_lora: bool, text_dataset: bool) -> dict:
@@ -4179,7 +4195,8 @@ def _run_mlx_training(
         start_step = _checkpoint_state(Path(resume_from_checkpoint)) or 0
 
     session_eta = SessionEta()
-    neftune_unchecked = [bool(config.get("neftune_noise_alpha"))]
+    if config.get("neftune_noise_alpha"):
+        _require_mlx_neftune(trainer, model_name)
 
     def _on_step(
         step,
@@ -4192,17 +4209,6 @@ def _run_mlx_training(
         num_tokens,
         grad_norm = None,
     ):
-        if neftune_unchecked[0]:
-            neftune_unchecked[0] = False
-            # zoo only prints when it cannot add the noise, which some vision models rule out.
-            if getattr(trainer, "_neftune_emb", None) is None:
-                _send(
-                    "warning",
-                    message = (
-                        f"NEFTune (neftune_noise_alpha) does not work with {model_name} on Apple "
-                        "Silicon (MLX), so this run trains without it."
-                    ),
-                )
         eta = session_eta(elapsed, step, start_step, total) or 0
         _send(
             "progress",

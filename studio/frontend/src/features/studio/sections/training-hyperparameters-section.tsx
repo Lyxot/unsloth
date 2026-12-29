@@ -124,6 +124,12 @@ export function TrainingHyperparametersSection({
       batchSize: state.batchSize,
       gradientAccumulation: state.gradientAccumulation,
       weightDecay: state.weightDecay,
+      supervised: state.trainingMethod !== "grpo" && state.trainingMethod !== "preference" &&
+        !state.isEmbeddingModel && state.modelType !== "embeddings" && state.modelType !== "decision",
+      neftuneNoiseAlpha: state.neftuneNoiseAlpha,
+      labelSmoothingFactor: state.labelSmoothingFactor,
+      setNeftuneNoiseAlpha: state.setNeftuneNoiseAlpha,
+      setLabelSmoothingFactor: state.setLabelSmoothingFactor,
       warmupSteps: state.warmupSteps,
       saveSteps: state.saveSteps,
       saveTotalLimit: state.saveTotalLimit,
@@ -289,6 +295,26 @@ export function TrainingHyperparametersSection({
                 className="w-28 font-mono"
               />
             </ParamsRow>
+            {isMac && store.supervised && (
+              <>
+                <ParamsSliderRow
+                  label="NEFTune α"
+                  value={store.neftuneNoiseAlpha}
+                  onChange={store.setNeftuneNoiseAlpha}
+                  min={0}
+                  max={100}
+                  step={0.5}
+                />
+                <ParamsSliderRow
+                  label={t("studio.params.labelSmoothing")}
+                  value={store.labelSmoothingFactor}
+                  onChange={store.setLabelSmoothingFactor}
+                  min={0}
+                  max={0.99}
+                  step={0.01}
+                />
+              </>
+            )}
           </TabsContent>
 
           <TabsContent value="schedule" className="mt-3 flex flex-col gap-3">

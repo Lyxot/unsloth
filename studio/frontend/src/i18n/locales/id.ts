@@ -6249,6 +6249,7 @@ export const id = {
       gradAccum: "Langkah Akumulasi Gradien",
       gradAccumTooltip:
         "Menyimulasikan ukuran batch yang lebih besar tanpa VRAM tambahan.",
+      labelSmoothing: "Penghalusan label",
       weightDecay: "Peluruhan Bobot",
       weightDecayTooltip: "Regularisasi L2 untuk mencegah overfitting.",
       warmupSteps: "Langkah Warmup",

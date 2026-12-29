@@ -5964,6 +5964,7 @@ export const ptBR = {
       batchSizeTooltip: "Amostras processadas por passo. Maior consome mais VRAM.",
       gradAccum: "Acúmulo de Gradiente",
       gradAccumTooltip: "Simula tamanhos de lote maiores sem gastar VRAM extra.",
+      labelSmoothing: "Suavização de rótulos",
       weightDecay: "Decaimento de Peso",
       weightDecayTooltip: "Regularização L2 para evitar overfitting.",
       warmupSteps: "Passos de Aquecimento (Warmup)",

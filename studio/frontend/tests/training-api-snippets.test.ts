@@ -174,6 +174,8 @@ test("every extra setting the form changes reaches the example, and nothing host
     use_dora: true,
     use_pissa: true,
     loraplus_lr_ratio: 16,
+    label_smoothing_factor: 0.2,
+    neftune_noise_alpha: 7,
     train_on_completions: false,
     finetune_vision_layers: true,
     finetune_language_layers: false,
@@ -405,7 +407,7 @@ test("the Train header leads its page links with the API button, which opens the
   // As Start sends it: the CPU training verdict drops a drafter the hidden section cannot untick.
   assert.match(
     button,
-    /buildTrainingStartPayload\(\s*config,\s*null,\s*null,\s*usePlatformStore\.getState\(\)\.isCpuTrainingHost\(\),\s*\)/,
+    /buildTrainingStartPayload\(\s*config,\s*null,\s*null,\s*usePlatformStore\.getState\(\)\.isCpuTrainingHost\(\),\s*usePlatformStore\.getState\(\)\.deviceType === "mac",\s*\)/,
   );
   assert.match(button, /\.openTrainingApi\(/);
   const tabs = readSrc("features/settings/components/api-example-tabs.tsx");

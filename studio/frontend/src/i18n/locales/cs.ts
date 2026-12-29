@@ -6267,6 +6267,7 @@ export const cs = {
         "Počet vzorků zpracovaných v jednom kroku. Vyšší hodnota využívá více VRAM.",
       gradAccum: "Kroky akumulace gradientu",
       gradAccumTooltip: "Simuluje větší velikost dávky bez dodatečné VRAM.",
+      labelSmoothing: "Vyhlazování štítků",
       weightDecay: "Útlum vah",
       weightDecayTooltip: "Regularizace L2 proti přeučení.",
       warmupSteps: "Kroky zahřívání",

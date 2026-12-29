@@ -18,6 +18,8 @@ export const MODEL_DEFAULT_STATE_KEYS = [
   "batchSize",
   "gradientAccumulation",
   "weightDecay",
+  "labelSmoothingFactor",
+  "neftuneNoiseAlpha",
   "warmupSteps",
   "maxSteps",
   "saveSteps",

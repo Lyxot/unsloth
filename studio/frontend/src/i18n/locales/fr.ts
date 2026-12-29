@@ -6016,6 +6016,7 @@ export const fr = {
       gradAccum: "Accumulation de gradient",
       gradAccumTooltip:
         "Simule des tailles de batch plus grandes sans VRAM supplémentaire.",
+      labelSmoothing: "Lissage des étiquettes",
       weightDecay: "Décroissance des poids",
       weightDecayTooltip:
         "Régularisation L2 pour prévenir le surapprentissage.",

@@ -119,3 +119,16 @@ test("YAML carries both settings", () => {
   assert.match(yaml, /use_pissa: true/);
   assert.match(yaml, /loraplus_lr_ratio: 8/);
 });
+
+test("Mac supervised runs alone send the regularizers", () => {
+  const state = configFor({ neftuneNoiseAlpha: 7, labelSmoothingFactor: 0.2 });
+  const mac = buildTrainingStartPayload(state, null, null, false, true);
+  assert.equal(mac.neftune_noise_alpha, 7);
+  assert.equal(mac.label_smoothing_factor, 0.2);
+  assert.equal(buildTrainingStartPayload(state, null).neftune_noise_alpha, undefined);
+  for (const trainingMethod of ["grpo", "preference"] as const) {
+    const payload = buildTrainingStartPayload({ ...state, trainingMethod }, null, null, false, true);
+    assert.equal(payload.neftune_noise_alpha, undefined);
+    assert.equal(payload.label_smoothing_factor, undefined);
+  }
+});

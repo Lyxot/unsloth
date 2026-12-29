@@ -1908,6 +1908,12 @@ def _prepare_resume_resource_provenance(
                 detail = "The training type does not match the source run.",
             )
         request.training_type = stored_training_type
+    from core.training.training import should_use_mlx_training_backend
+
+    if should_use_mlx_training_backend():
+        for field in ("label_smoothing_factor", "neftune_noise_alpha", "vision_image_size"):
+            if field in stored and field not in request.model_fields_set:
+                setattr(request, field, stored[field])
     for field in _RESUME_CHECKPOINT_STRUCTURE_FIELDS:
         if field not in stored:
             continue

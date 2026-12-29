@@ -60,6 +60,8 @@ export interface TrainingStartRequest {
   eval_steps: number;
   early_stopping_patience?: number;
   weight_decay: number;
+  neftune_noise_alpha?: number;
+  label_smoothing_factor?: number;
   max_grad_norm?: number | null;
   max_grad_value?: number | null;
   random_seed: number;

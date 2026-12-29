@@ -6300,6 +6300,7 @@ export const pl = {
         "Liczba próbek przetwarzanych w jednym kroku. Wyższa wartość zużywa więcej VRAM.",
       gradAccum: "Kroki akumulacji gradientu",
       gradAccumTooltip: "Symuluje większe partie bez dodatkowej VRAM.",
+      labelSmoothing: "Wygładzanie etykiet",
       weightDecay: "Zanik wag",
       weightDecayTooltip: "Regularyzacja L2 zapobiegająca przeuczeniu.",
       warmupSteps: "Kroki rozgrzewki",

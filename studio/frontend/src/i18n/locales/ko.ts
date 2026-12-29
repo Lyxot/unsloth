@@ -5901,6 +5901,7 @@ export const ko = {
         "스텝당 처리되는 샘플 수입니다. 높을수록 더 많은 VRAM을 사용합니다.",
       gradAccum: "그래디언트 누적",
       gradAccumTooltip: "추가 VRAM 없이 더 큰 배치 크기를 시뮬레이션합니다.",
+      labelSmoothing: "레이블 스무딩",
       weightDecay: "가중치 감쇠",
       weightDecayTooltip: "과적합을 방지하기 위한 L2 정규화입니다.",
       warmupSteps: "워밍업 스텝",

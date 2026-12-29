@@ -5964,6 +5964,7 @@ export const ru = {
       batchSizeTooltip: "Образцов на шаг. Чем больше, тем больше VRAM.",
       gradAccum: "Накопление градиента",
       gradAccumTooltip: "Имитирует больший размер батча без дополнительного VRAM.",
+      labelSmoothing: "Сглаживание меток",
       weightDecay: "Затухание весов",
       weightDecayTooltip: "L2-регуляризация для предотвращения переобучения.",
       warmupSteps: "Шаги прогрева",

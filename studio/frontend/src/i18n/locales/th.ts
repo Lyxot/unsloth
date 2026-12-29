@@ -6037,6 +6037,7 @@ export const th = {
       batchSizeTooltip: "จำนวนตัวอย่างที่ประมวลผลต่อสเต็ป ค่าที่สูงขึ้นจะใช้ VRAM มากขึ้น",
       gradAccum: "สเต็ปสะสมเกรเดียนต์",
       gradAccumTooltip: "จำลองขนาดแบตช์ที่ใหญ่ขึ้นโดยไม่ใช้ VRAM เพิ่ม",
+      labelSmoothing: "การปรับป้ายกำกับให้เรียบ",
       weightDecay: "Weight Decay",
       weightDecayTooltip: "การทำ Regularization แบบ L2 เพื่อป้องกัน Overfitting",
       warmupSteps: "สเต็ปวอร์มอัป",

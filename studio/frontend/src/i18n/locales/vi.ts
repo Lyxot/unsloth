@@ -6246,6 +6246,7 @@ export const vi = {
       gradAccum: "Số bước tích lũy gradient",
       gradAccumTooltip:
         "Mô phỏng kích thước lô lớn hơn mà không tốn thêm VRAM.",
+      labelSmoothing: "Làm mượt nhãn",
       weightDecay: "Suy giảm trọng số",
       weightDecayTooltip: "Điều chuẩn L2 để ngăn quá khớp.",
       warmupSteps: "Số bước khởi động",

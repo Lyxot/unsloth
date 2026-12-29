@@ -5935,6 +5935,7 @@ export const ar = {
         "عدد العينات المعالجة في كل خطوة. تستخدم القيم الأعلى مساحة أكبر من VRAM.",
       gradAccum: "تراكم التدرّج",
       gradAccumTooltip: "يحاكي أحجام دفعات أكبر دون VRAM إضافي.",
+      labelSmoothing: "تنعيم التسميات",
       weightDecay: "اضمحلال الأوزان",
       weightDecayTooltip: "تنظيم L2 لمنع فرط التخصيص.",
       warmupSteps: "خطوات الإحماء",

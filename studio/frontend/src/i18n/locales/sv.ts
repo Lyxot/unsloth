@@ -6132,6 +6132,7 @@ export const sv = {
         "Exempel som behandlas per steg. Högre värde använder mer VRAM.",
       gradAccum: "Grad-ackumulering",
       gradAccumTooltip: "Simulerar större batchstorlekar utan extra VRAM.",
+      labelSmoothing: "Etikettutjämning",
       weightDecay: "Viktminskning",
       weightDecayTooltip: "L2-regularisering för att förhindra överanpassning.",
       warmupSteps: "Uppvärmningssteg",

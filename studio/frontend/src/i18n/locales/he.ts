@@ -5999,6 +5999,7 @@ export const he = {
         "דגימות המעובדות בכל צעד. ערך גבוה יותר תופס יותר VRAM.",
       gradAccum: "צבירת גרדיאנטים (Grad Accum)",
       gradAccumTooltip: "מדמה גדלי Batch גדולים יותר ללא צורך ב-VRAM נוסף.",
+      labelSmoothing: "החלקת תוויות",
       weightDecay: "דעיכת משקולות (Weight Decay)",
       weightDecayTooltip: "רגולריזציית L2 למניעת התאמת-יתר.",
       warmupSteps: "צעדי חימום (Warmup Steps)",

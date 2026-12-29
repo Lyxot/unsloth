@@ -960,8 +960,8 @@ def test_mlx_trainer_config_forwards_loraplus_and_regularizers(config, expected)
 @pytest.mark.parametrize("zoo_refuses", [True, False])
 def test_mlx_label_smoothing_on_images_follows_the_installed_zoo(monkeypatch, zoo_refuses):
     mlx = types.ModuleType("unsloth_zoo.mlx")
-    mlx.trainer = types.SimpleNamespace(
-        **({"_validate_label_smoothing": None} if zoo_refuses else {})
+    mlx.utils = types.SimpleNamespace(
+        make_vlm_baseline_loss_fn = (lambda: None) if zoo_refuses else (lambda label_smoothing: None)
     )
     monkeypatch.setitem(sys.modules, "unsloth_zoo", types.ModuleType("unsloth_zoo"))
     monkeypatch.setitem(sys.modules, "unsloth_zoo.mlx", mlx)
@@ -971,6 +971,20 @@ def test_mlx_label_smoothing_on_images_follows_the_installed_zoo(monkeypatch, zo
             _worker._check_mlx_label_smoothing({"label_smoothing_factor": 0.1})
     else:
         _worker._check_mlx_label_smoothing({"label_smoothing_factor": 0.1})
+
+
+def test_mlx_requires_neftune_before_training():
+    trainer = types.SimpleNamespace()
+    with pytest.raises(ValueError, match = "newer unsloth-zoo"):
+        _worker._require_mlx_neftune(trainer, "model")
+    trainer._install_neftune = lambda: None
+    _worker._require_mlx_neftune(trainer, "model")
+    with pytest.raises(ValueError, match = "neftune_noise_alpha"):
+        trainer._install_neftune()
+    trainer._install_neftune = lambda: setattr(trainer, "_neftune_emb", object())
+    _worker._require_mlx_neftune(trainer, "model")
+    trainer._install_neftune()
+    assert trainer._neftune_emb is not None
 
 
 def test_mlx_slice_reads_a_stream_lazily():

@@ -127,6 +127,8 @@ export interface TrainingConfigState {
   batchSize: number;
   gradientAccumulation: number;
   weightDecay: number;
+  neftuneNoiseAlpha: number;
+  labelSmoothingFactor: number;
   warmupSteps: number;
   maxSteps: number;
   saveSteps: number;
@@ -211,6 +213,8 @@ export type AdvancedSettingsBaseline = Partial<
     | "optimizerType"
     | "lrSchedulerType"
     | "weightDecay"
+    | "neftuneNoiseAlpha"
+    | "labelSmoothingFactor"
     | "warmupSteps"
     | "saveSteps"
     | "saveTotalLimit"
@@ -303,6 +307,8 @@ export interface TrainingConfigActions {
   setBatchSize: (value: number) => void;
   setGradientAccumulation: (value: number) => void;
   setWeightDecay: (value: number) => void;
+  setNeftuneNoiseAlpha: (value: number) => void;
+  setLabelSmoothingFactor: (value: number) => void;
   setWarmupSteps: (value: number) => void;
   setMaxSteps: (value: number) => void;
   setSaveSteps: (value: number) => void;

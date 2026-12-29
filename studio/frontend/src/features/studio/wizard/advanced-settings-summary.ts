@@ -35,6 +35,8 @@ const SCALAR_DEFAULTS = {
   optimizerType: DEFAULT_HYPERPARAMS.optimizerType,
   lrSchedulerType: DEFAULT_HYPERPARAMS.lrSchedulerType,
   weightDecay: DEFAULT_HYPERPARAMS.weightDecay,
+  neftuneNoiseAlpha: 0,
+  labelSmoothingFactor: 0,
   warmupSteps: DEFAULT_HYPERPARAMS.warmupSteps,
   saveSteps: DEFAULT_HYPERPARAMS.saveSteps,
   saveTotalLimit: DEFAULT_HYPERPARAMS.saveTotalLimit,

@@ -6298,6 +6298,7 @@ export const nl = {
         "Aantal samples dat per stap wordt verwerkt. Hoger gebruikt meer VRAM.",
       gradAccum: "Gradiëntaccumulatiestappen",
       gradAccumTooltip: "Simuleert grotere batchgroottes zonder extra VRAM.",
+      labelSmoothing: "Label smoothing",
       weightDecay: "Gewichtsverval",
       weightDecayTooltip: "L2-regularisatie om overfitting te voorkomen.",
       warmupSteps: "Opwarmstappen",

@@ -1716,6 +1716,8 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
         setGradientAccumulation: (gradientAccumulation) =>
           setUserEdit({ gradientAccumulation }),
         setWeightDecay: (weightDecay) => setUserEdit({ weightDecay }),
+        setNeftuneNoiseAlpha: (neftuneNoiseAlpha) => setUserEdit({ neftuneNoiseAlpha }),
+        setLabelSmoothingFactor: (labelSmoothingFactor) => setUserEdit({ labelSmoothingFactor }),
         setWarmupSteps: (warmupSteps) => setUserEdit({ warmupSteps }),
         setMaxSteps: (maxSteps) => {
           const state = get();

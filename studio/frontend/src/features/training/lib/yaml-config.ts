@@ -87,6 +87,8 @@ export function serializeConfigToYaml(
     eval_steps: state.evalSteps,
     early_stopping_patience: state.earlyStoppingPatience,
     weight_decay: state.weightDecay,
+    neftune_noise_alpha: state.neftuneNoiseAlpha,
+    label_smoothing_factor: state.labelSmoothingFactor,
     random_seed: state.randomSeed,
     packing: state.packing,
     train_on_completions: state.trainOnCompletions,

@@ -5982,6 +5982,7 @@ export const zhTW = {
       batchSizeTooltip: "每個步驟處理的樣本數。數值越高，使用的 VRAM 越多。",
       gradAccum: "梯度累積步數",
       gradAccumTooltip: "在不額外占用 VRAM 的情況下模擬較大的批次大小。",
+      labelSmoothing: "標籤平滑",
       weightDecay: "權重衰減",
       weightDecayTooltip: "以 L2 正規化防止過度擬合。",
       warmupSteps: "暖身步數",

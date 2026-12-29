@@ -281,6 +281,8 @@ export const DEFAULT_HYPERPARAMS = {
   batchSize: 4,
   gradientAccumulation: 8,
   weightDecay: 0.001,
+  neftuneNoiseAlpha: 0,
+  labelSmoothingFactor: 0,
   warmupSteps: 5,
   maxSteps: 60,
   saveSteps: 0,

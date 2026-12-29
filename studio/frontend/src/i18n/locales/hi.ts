@@ -5949,6 +5949,7 @@ export const hi = {
       batchSizeTooltip: "प्रति स्टेप प्रोसेस किए गए सैंपल। अधिक होने पर अधिक VRAM उपयोग करता है।",
       gradAccum: "ग्रेडिएंट संचय",
       gradAccumTooltip: "अतिरिक्त VRAM के बिना बड़े बैच साइज़ का अनुकरण करता है।",
+      labelSmoothing: "लेबल स्मूदिंग",
       weightDecay: "वेट डिके",
       weightDecayTooltip: "ओवरफ़िटिंग रोकने के लिए L2 रेगुलराइज़ेशन।",
       warmupSteps: "वार्मअप स्टेप्स",

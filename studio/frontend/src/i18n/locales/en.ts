@@ -5958,6 +5958,7 @@ export const en = {
       batchSizeTooltip: "Samples processed per step. Higher uses more VRAM.",
       gradAccum: "Grad Accum Steps",
       gradAccumTooltip: "Simulates larger batch sizes without extra VRAM.",
+      labelSmoothing: "Label smoothing",
       weightDecay: "Weight Decay",
       weightDecayTooltip: "L2 regularization to prevent overfitting.",
       warmupSteps: "Warmup Steps",

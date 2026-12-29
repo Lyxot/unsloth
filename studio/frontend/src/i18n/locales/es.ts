@@ -6000,6 +6000,7 @@ export const es = {
       gradAccum: "Acum. de gradiente",
       gradAccumTooltip:
         "Simula tamaños de batch más grandes sin VRAM adicional.",
+      labelSmoothing: "Suavizado de etiquetas",
       weightDecay: "Decaimiento de pesos",
       weightDecayTooltip: "Regularización L2 para prevenir el sobreajuste.",
       warmupSteps: "Pasos de calentamiento",

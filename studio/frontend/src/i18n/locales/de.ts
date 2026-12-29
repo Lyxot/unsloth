@@ -6006,6 +6006,7 @@ export const de = {
       gradAccum: "Grad-Akkumulation",
       gradAccumTooltip:
         "Simuliert größere Batch-Größen ohne zusätzlichen VRAM.",
+      labelSmoothing: "Label-Glättung",
       weightDecay: "Gewichtszerfall (Weight Decay)",
       weightDecayTooltip: "L2-Regularisierung zur Vermeidung von Overfitting.",
       warmupSteps: "Warmup-Schritte",

@@ -5825,6 +5825,7 @@ export const zhCN = {
       batchSizeTooltip: "每步处理的样本数。越高占用越多 VRAM。",
       gradAccum: "梯度累积",
       gradAccumTooltip: "在不增加 VRAM 的情况下模拟更大的批大小。",
+      labelSmoothing: "标签平滑",
       weightDecay: "权重衰减",
       weightDecayTooltip: "L2 正则化，用于防止过拟合。",
       warmupSteps: "预热步数",

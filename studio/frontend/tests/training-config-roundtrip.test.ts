@@ -376,3 +376,11 @@ test("saving and reloading a config keeps optimizer state offload and background
   assert.equal(useTrainingConfigStore.getState().offloadOptimizerState, false);
   assert.equal(useTrainingConfigStore.getState().asyncCheckpoint, false);
 });
+
+test("supervised regularizers survive YAML export and import", () => {
+  const config = { ...useTrainingConfigStore.getState(), neftuneNoiseAlpha: 7, labelSmoothingFactor: 0.2 };
+  const parsed = parseYamlConfig(serializeConfigToYaml(config, false));
+  const patch = mapBackendModelConfigToTrainingPatch(parsed);
+  assert.equal(patch.neftuneNoiseAlpha, 7);
+  assert.equal(patch.labelSmoothingFactor, 0.2);
+});

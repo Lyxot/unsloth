@@ -150,6 +150,10 @@ export function mapBackendModelConfigToTrainingPatch(
 
   const weightDecay = toNumber(training?.weight_decay);
   if (weightDecay !== undefined) patch.weightDecay = weightDecay;
+  const alpha = toNumber(training?.neftune_noise_alpha);
+  if (alpha !== undefined) patch.neftuneNoiseAlpha = alpha;
+  const smoothing = toNumber(training?.label_smoothing_factor);
+  if (smoothing !== undefined) patch.labelSmoothingFactor = smoothing;
 
   const randomSeed = toNumber(training?.random_seed);
   if (randomSeed !== undefined) patch.randomSeed = randomSeed;

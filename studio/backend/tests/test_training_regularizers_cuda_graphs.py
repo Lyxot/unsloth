@@ -415,3 +415,18 @@ def test_whisper_trainer_wires_decoder_inputs_and_csm_drops_label_smoothing():
     csm = source[source.index('if self._audio_type == "csm":') :]
     csm = csm[: csm.index('"args": build_training_args(TrainingArguments, **config)')]
     assert 'config.pop("label_smoothing_factor", None)' in csm
+
+
+def test_mlx_resume_keeps_saved_regularizers():
+    route = _load_route()
+    saved = {**REGULARIZERS, "vision_image_size": 448}
+    run = {"model_name": "m", "config_json": saved}
+    for mlx, override in ((True, {}), (True, {"neftune_noise_alpha": 0}), (False, {})):
+        request = _req(**override)
+        with patch("core.training.training.should_use_mlx_training_backend", return_value = mlx):
+            route._prepare_resume_resource_provenance(request, run)
+        assert request.neftune_noise_alpha == override.get(
+            "neftune_noise_alpha", 5 if mlx else None
+        )
+        assert request.label_smoothing_factor == (0.1 if mlx else None)
+        assert request.vision_image_size == (448 if mlx else None)

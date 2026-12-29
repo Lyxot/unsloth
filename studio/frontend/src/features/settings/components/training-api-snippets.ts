@@ -44,6 +44,8 @@ export const TRAINING_FIELD_ROUTE: Record<keyof TrainingStartRequest, "openai" |
   save_steps: "extra",
   save_total_limit: "extra",
   weight_decay: "extra",
+  neftune_noise_alpha: "extra",
+  label_smoothing_factor: "extra",
   max_grad_norm: "extra",
   max_grad_value: "extra",
   packing: "extra",
@@ -166,6 +168,8 @@ function trainingExtras(payload: TrainingStartRequest): Record<string, unknown> 
     extras.warmup_ratio = payload.warmup_ratio;
   }
   extras.weight_decay = payload.weight_decay;
+  if (payload.neftune_noise_alpha) extras.neftune_noise_alpha = payload.neftune_noise_alpha;
+  if (payload.label_smoothing_factor) extras.label_smoothing_factor = payload.label_smoothing_factor;
   extras.optim = payload.optim;
   extras.lr_scheduler_type = payload.lr_scheduler_type;
   extras.packing = payload.packing;

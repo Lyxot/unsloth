@@ -360,6 +360,7 @@ export function buildTrainingStartPayload(
   system: SystemInfoResponse | null = null,
   // isCpuTrainingHost() settles with the health verdict, unlike /api/system.
   cpuTrainingHost = false,
+  isMac = system?.device_backend === "mlx",
 ): TrainingStartRequest {
   const isDecision = config.modelType === "decision";
   const hasLlmBackbone =
@@ -479,6 +480,12 @@ export function buildTrainingStartPayload(
         ? normalizeEarlyStoppingPatience(config.earlyStoppingPatience)
         : 0,
     weight_decay: config.weightDecay,
+    ...(isMac && !isGrpo && !isDecision && !isEmbedding
+      ? {
+          neftune_noise_alpha: config.neftuneNoiseAlpha,
+          label_smoothing_factor: config.labelSmoothingFactor,
+        }
+      : {}),
     // max_grad_norm is omitted on purpose: the backend honors an explicit value.
     max_grad_value: null,
     random_seed: config.randomSeed,

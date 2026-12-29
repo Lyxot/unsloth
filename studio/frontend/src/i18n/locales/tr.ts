@@ -6249,6 +6249,7 @@ export const tr = {
       gradAccum: "Gradyan Biriktirme Adımları",
       gradAccumTooltip:
         "Ek VRAM kullanmadan daha büyük toplu iş boyutlarını taklit eder.",
+      labelSmoothing: "Etiket yumuşatma",
       weightDecay: "Ağırlık Azaltma",
       weightDecayTooltip: "Aşırı öğrenmeyi önlemek için L2 düzenlileştirme.",
       warmupSteps: "Isınma Adımları",

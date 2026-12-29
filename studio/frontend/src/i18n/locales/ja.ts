@@ -5871,6 +5871,7 @@ export const ja = {
       batchSizeTooltip: "ステップごとに処理されるサンプル数。高いほど多くの VRAM を使用します。",
       gradAccum: "勾配累積",
       gradAccumTooltip: "VRAM を追加消費せずに、疑似的に大きなバッチサイズをシミュレートします。",
+      labelSmoothing: "ラベルスムージング",
       weightDecay: "重み減衰",
       weightDecayTooltip: "過学習を防ぐための L2 正則化。",
       warmupSteps: "ウォームアップステップ数",
