@@ -2707,3 +2707,4 @@ from ._import_gc import restore_gc_threshold as _restore_gc_threshold
 
 _restore_gc_threshold()
 del _restore_gc_threshold
+# CI baseline

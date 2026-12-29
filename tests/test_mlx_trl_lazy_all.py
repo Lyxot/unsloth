@@ -655,3 +655,6 @@ for stem in ("SFT", "DPO", "ORPO", "KTO", "GRPO", "CPO"):
 """,
         before_unsloth = "import sys\nsys.modules['trl'] = None\n",
     )
+
+
+# CI baseline
