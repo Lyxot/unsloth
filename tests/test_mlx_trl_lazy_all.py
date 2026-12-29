@@ -498,9 +498,11 @@ assert (AsyncDistillationConfig(output_dir="o").logging_steps, AsyncDistillation
 assert AsyncDistillationTrainer(model, AsyncDistillationConfig(output_dir="o"), [], stub)._gkd_teacher == {"default": "http://localhost:8001"}
 assert not AsyncDistillationTrainer(model, AsyncDistillationConfig(output_dir="o"), [], stub, unsloth_ga_token_mean=False)._unsloth_ga_token_mean
 from trl.experimental.gold import GOLDConfig, GOLDTrainer
+from trl.experimental.iw_opd.iw_opd_trainer import IWOPDTrainer
 gold = GOLDConfig(output_dir="o")
 assert (gold.learning_rate, gold.lmbda, gold.temperature, gold.logging_steps) == (1e-7, 0.5, 0.9, 10)
 assert GOLDTrainer(model, "base", gold, None, [], None, stub)._gkd_teacher == "base"
+assert IWOPDTrainer(model, "base", trl.IWOPDConfig(output_dir="o"), None, [], None, stub)._gkd_teacher == "base"
 
 over = trl.DPOTrainer(model=model, args=trl.DPOConfig(output_dir="o"), train_dataset=[], max_grad_norm=0, dataset_order="default").args
 assert (over.max_grad_norm, over.dataset_order) == (0, "default")

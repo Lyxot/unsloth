@@ -2436,6 +2436,27 @@ if _IS_MLX:
             ("teacher_model",),
             False,
         ),
+        (
+            "IWOPD",
+            "MLXIWOPDTrainer",
+            "MLXIWOPDConfig",
+            (
+                "model",
+                "teacher_model",
+                "args",
+                "data_collator",
+                "train_dataset",
+                "eval_dataset",
+                "processing_class",
+                "compute_metrics",
+                "callbacks",
+                "optimizers",
+                "preprocess_logits_for_metrics",
+                "peft_config",
+            ),
+            ("teacher_model",),
+            False,
+        ),
     )
 
     # trl.experimental modules whose trainers MLX maps, by module name.
@@ -2445,6 +2466,7 @@ if _IS_MLX:
         "server_distillation": "ServerDistillation",
         "async_distillation": "AsyncDistillation",
         "gold": "GOLD",
+        "iw_opd": "IWOPD",
     }
 
     def _mlx_trl_folder(name):
