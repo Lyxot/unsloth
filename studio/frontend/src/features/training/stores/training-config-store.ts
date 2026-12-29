@@ -7,6 +7,7 @@ import {
   LR_DEFAULT_FULL,
   LR_DEFAULT_LORA,
 } from "@/config/training";
+import { usePlatformStore } from "@/config/env";
 import { getHfToken } from "@/features/hub/stores/hf-token-store";
 import { translate } from "@/i18n";
 import { toast } from "@/lib/toast";
@@ -49,7 +50,7 @@ import {
   resolveTrainingModelType,
 } from "../lib/model-type-capabilities";
 import { runConfigDraftSelections } from "../lib/run-config-draft";
-import { isRawTextDatasetFormat } from "../lib/training-methods";
+import { isRawTextDatasetFormat, rlDatasetSelection } from "../lib/training-methods";
 import type {
   DatasetCacheReferenceOptions,
   TrainingConfigState,
@@ -896,6 +897,7 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
             )
           : null;
         checkDatasetFormat({
+          rl: usePlatformStore.getState().deviceType === "mac" ? rlDatasetSelection(state) : undefined,
           datasetName,
           hfToken: getHfToken() || null,
           subset: state.datasetSubset,
@@ -1036,6 +1038,21 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
               datasetCheckFailed: true,
             });
           });
+      };
+
+      let columnCheck: ReturnType<typeof setTimeout> | undefined;
+      const recheckRlColumns = () => {
+        if (usePlatformStore.getState().deviceType !== "mac") return;
+        clearTimeout(columnCheck);
+        const state = get();
+        const name = state.dataset || state.uploadedFile;
+        if (!name || requiresExplicitCachedDatasetSplit(state)) return;
+        columnCheck = setTimeout(() => {
+          const current = get();
+          if (name === (current.dataset || current.uploadedFile)) {
+            runDatasetCheck(name, current.datasetSplit || "train");
+          }
+        }, 350);
       };
 
       const recheckSelectedDatasetForStreamingMode = (
@@ -1423,6 +1440,7 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
               ? { trainOnCompletionsDefaultPendingFor: null }
               : {}),
           });
+          if (rlDatasetSelection(state) || rlDatasetSelection(get())) recheckRlColumns();
         },
         selectHfDataset: selectHfDatasetInternal,
         selectLocalDataset: selectLocalDatasetInternal,
@@ -1672,10 +1690,14 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
                 ? fields.notification
                 : get().datasetAdvisorNotification,
           }),
-        setDatasetSliceStart: (datasetSliceStart) =>
-          setUserEdit({ datasetSliceStart }),
-        setDatasetSliceEnd: (datasetSliceEnd) =>
-          setUserEdit({ datasetSliceEnd }),
+        setDatasetSliceStart: (datasetSliceStart) => {
+          setUserEdit({ datasetSliceStart });
+          if (rlDatasetSelection(get())) recheckRlColumns();
+        },
+        setDatasetSliceEnd: (datasetSliceEnd) => {
+          setUserEdit({ datasetSliceEnd });
+          if (rlDatasetSelection(get())) recheckRlColumns();
+        },
         setUploadedEvalFile: (uploadedEvalFile) =>
           setUserEdit({
             uploadedEvalFile,
@@ -1759,12 +1781,18 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
           setUserEdit({ drafterLearningRate }),
         setDrafterDraftSteps: (drafterDraftSteps) =>
           setUserEdit({ drafterDraftSteps }),
-        setGrpo: (patch) =>
-          setUserEdit((state) => ({ grpo: { ...state.grpo, ...patch } })),
-        setPreference: (patch) =>
+        setGrpo: (patch) => {
+          setUserEdit((state) => ({ grpo: { ...state.grpo, ...patch } }));
+          if ("promptColumn" in patch || "answerColumn" in patch) recheckRlColumns();
+        },
+        setPreference: (patch) => {
           setUserEdit((state) => ({
             preference: { ...state.preference, ...patch },
-          })),
+          }));
+          if ("method" in patch || Object.keys(patch).some((key) => key.endsWith("Column"))) {
+            recheckRlColumns();
+          }
+        },
         setDrafterCapability: (drafterCapability) =>
           set({ drafterCapability }),
         setPacking: (packing) => setUserEdit((state) => ({

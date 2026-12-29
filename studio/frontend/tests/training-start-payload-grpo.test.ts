@@ -245,6 +245,11 @@ test("validation refuses GRPO settings the backend would refuse", () => {
       errorFor({ ...vision, ...dataset }),
       "studio.training.validation.grpoTextOnly",
     );
+    const config = configFor({ ...vision, isAudioModel: true, ...dataset });
+    const installed = { image: ["dpo", "kto", "grpo"], audio: [] };
+    assert.equal(validateTrainingConfig(config, "mac", true, installed).ok, !dataset.isDatasetAudio);
+    const updated = { ...installed, audio: ["grpo", "dpo", "kto"] };
+    assert.equal(validateTrainingConfig(config, "mac", true, updated).ok, true);
   }
   assert.equal(
     errorFor({ datasetStreaming: true, maxSteps: 10 }),

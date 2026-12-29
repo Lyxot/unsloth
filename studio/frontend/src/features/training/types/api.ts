@@ -101,6 +101,7 @@ export interface TrainingStartRequest {
   finetune_language_layers: boolean;
   finetune_attention_modules: boolean;
   finetune_mlp_modules: boolean;
+  rl_auto_media?: boolean;
   is_dataset_image: boolean;
   is_dataset_audio: boolean;
   is_embedding: boolean;

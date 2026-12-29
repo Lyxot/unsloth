@@ -21,7 +21,7 @@ const { validateTrainingConfig } = await import(
 const { serializeConfigToYaml, parseYamlConfig } = await import(
   "../src/features/training/lib/yaml-config.ts"
 );
-const { parseBackendTrainingMethod, toBackendTrainingType, isPreferenceSupported } =
+const { rlDatasetSelection, parseBackendTrainingMethod, toBackendTrainingType, isPreferenceSupported } =
   await import("../src/features/training/lib/training-methods.ts");
 const { buildTrainingMethodPatch } = await import(
   "../src/features/training/stores/training-method-transition.ts"
@@ -192,6 +192,13 @@ test("validation refuses preference settings the backend would refuse", () => {
       errorFor({ ...vision, ...dataset }),
       "studio.training.validation.preferenceTextOnly",
     );
+    const config = configFor({ ...vision, isAudioModel: true, ...dataset });
+    const installed = { image: ["dpo", "kto", "grpo"], audio: [] };
+    assert.equal(validateTrainingConfig(config, "mac", true, installed).ok, !dataset.isDatasetAudio);
+    const updated = { ...installed, audio: ["grpo", "dpo", "kto"] };
+    assert.equal(validateTrainingConfig(config, "mac", true, updated).ok, true);
+    const orpo = { ...config, preference: { ...config.preference, method: "orpo" as const } };
+    assert.equal(validateTrainingConfig(orpo, "mac", true, installed).ok, false);
   }
   assert.equal(
     errorFor({ datasetStreaming: true, maxSteps: 10 }),
@@ -292,4 +299,20 @@ test("every locale has the preference strings", async () => {
     assert.ok(locale.studio.training.validation.preferenceKtoBatchSize, file);
     assert.ok(locale.studio.charts.preferenceRewards, file);
   }
+});
+
+test("dataset checks use the same RL columns as training", () => {
+  const config = configFor({ preference: CUSTOM });
+  assert.deepEqual(rlDatasetSelection({ ...config, datasetSliceStart: "11", datasetSliceEnd: "24" }), {
+    dataset_slice_start: 11, dataset_slice_end: 24,
+    rl_method: "kto",
+    rl_columns: { prompt_column: "question", chosen_column: "", rejected_column: "",
+      completion_column: "response", label_column: "is_good" },
+  });
+  assert.deepEqual(rlDatasetSelection({ ...config, trainingMethod: "grpo",
+    grpo: { ...config.grpo, promptColumn: " user ", answerColumn: "target" } }),
+    { dataset_slice_start: null, dataset_slice_end: null, rl_method: "grpo", rl_columns: { prompt_column: "user", answer_column: "target" } });
+  assert.equal(buildTrainingStartPayload(config, null, null, false, true).rl_auto_media, true);
+  assert.equal(buildTrainingStartPayload(config, null).rl_auto_media, undefined);
+  assert.equal(rlDatasetSelection({ ...config, trainingMethod: "lora" }), undefined);
 });

@@ -17,6 +17,8 @@ import { grpoValidationError } from "./grpo-config";
 import { preferenceValidationError } from "./preference-config";
 import {
   isGrpoSupported,
+  isRlDatasetSupported,
+  type RlMedia,
   isTextDataset,
   isTrainingLoraVariantSupportedOnDevice,
   isTrainingModelTypeSupportedOnDevice,
@@ -175,6 +177,7 @@ export function validateTrainingConfig(
   config: TrainingConfigState,
   deviceType?: string,
   isOwner = true,
+  media?: RlMedia,
 ): StartValidationResult {
   if (!config.selectedModel) {
     return {
@@ -249,10 +252,16 @@ export function validateTrainingConfig(
       errorKey: "studio.training.validation.loraPlusRatioRange",
     };
   }
+  if (deviceType === "mac" && media && (config.trainingMethod === "grpo" || config.trainingMethod === "preference")) {
+    const method = config.trainingMethod === "grpo" ? "grpo" : config.preference.method;
+    if (!isRlDatasetSupported(config, deviceType, method, media)) {
+      return { ok: false, errorKey: "studio.params.notSupportedAppleSilicon" };
+    }
+  }
   if (config.trainingMethod === "grpo") {
     if (
       !isGrpoSupported(config.modelType, config) ||
-      !isTextDataset(config) ||
+      (deviceType !== "mac" && !isTextDataset(config)) ||
       config.datasetStreaming
     ) {
       return { ok: false, errorKey: "studio.training.validation.grpoTextOnly" };
@@ -270,7 +279,7 @@ export function validateTrainingConfig(
   if (config.trainingMethod === "preference") {
     if (
       !isGrpoSupported(config.modelType, config) ||
-      !isTextDataset(config) ||
+      (deviceType !== "mac" && !isTextDataset(config)) ||
       config.datasetStreaming
     ) {
       return { ok: false, errorKey: "studio.training.validation.preferenceTextOnly" };

@@ -8,7 +8,7 @@ import type {
 } from "@/types/training";
 import type { PreferenceMethod } from "@/config/training";
 import type { DecisionLayout } from "../api/models-api";
-import type { LoraVariant } from "../types/config";
+import type { LoraVariant, TrainingConfigState } from "../types/config";
 
 const BACKEND_TRAINING_TYPE: Record<TrainingMethod, string> = {
   qlora: "LoRA/QLoRA",
@@ -117,6 +117,65 @@ export function isTextDataset(config: {
   isDatasetAudio: boolean;
 }): boolean {
   return config.isDatasetImage !== true && !config.isDatasetAudio;
+}
+
+export function parseSliceValue(value: string | null): number | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || !Number.isInteger(num) || num < 0) return null;
+  return num;
+}
+
+export function rlDatasetSelection(config: TrainingConfigState) {
+  const range = {
+    dataset_slice_start: parseSliceValue(config.datasetSliceStart),
+    dataset_slice_end: parseSliceValue(config.datasetSliceEnd),
+  };
+  if (config.trainingMethod === "grpo") {
+    return {
+      ...range,
+      rl_method: "grpo",
+      rl_columns: {
+        prompt_column: config.grpo.promptColumn.trim(),
+        answer_column: config.grpo.answerColumn.trim(),
+      },
+    };
+  }
+  if (config.trainingMethod !== "preference") return undefined;
+  const pref = config.preference;
+  return {
+    ...range,
+    rl_method: pref.method,
+    rl_columns: {
+      prompt_column: pref.promptColumn.trim(),
+      chosen_column: pref.chosenColumn.trim(),
+      rejected_column: pref.rejectedColumn.trim(),
+      ...(pref.method === "kto" && {
+        completion_column: pref.completionColumn.trim(),
+        label_column: pref.labelColumn.trim(),
+      }),
+    },
+  };
+}
+
+export type RlMedia = { image: string[]; audio: string[] };
+
+export function isRlDatasetSupported(
+  config: Pick<TrainingConfigState, "isDatasetImage" | "isDatasetAudio">,
+  deviceType: string | undefined,
+  method: "grpo" | PreferenceMethod,
+  media?: RlMedia,
+): boolean {
+  if (isTextDataset(config)) return true;
+  if (deviceType !== "mac") return false;
+  // Before discovery, or on older servers, admission still checks the installed trainer.
+  if (!media) return true;
+  return (
+    (!config.isDatasetImage || media.image.includes(method)) &&
+    (!config.isDatasetAudio || media.audio.includes(method))
+  );
 }
 
 export function isPreferenceMethod(value: unknown): value is PreferenceMethod {

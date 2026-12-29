@@ -81,6 +81,7 @@ export const TRAINING_FIELD_ROUTE: Record<keyof TrainingStartRequest, "openai" |
   grpo: "extra",
   preference: "extra",
   use_lora: "derived",
+  rl_auto_media: "host",
   actual_model_repo_id: "host",
   hf_token: "host",
   model_known_cached: "host",

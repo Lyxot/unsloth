@@ -3,6 +3,7 @@
 
 import {
   isRawTextDatasetFormat,
+  parseSliceValue,
   toBackendTrainingType,
   trainingTakesContextLength,
 } from "../lib/training-methods";
@@ -19,15 +20,6 @@ import {
 } from "../lib/preference-config";
 import type { TrainingStartRequest } from "../types/api";
 import type { TrainingConfigState } from "../types/config";
-
-function parseSliceValue(value: string | null): number | null {
-  if (value == null) return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const num = Number(trimmed);
-  if (!Number.isFinite(num) || !Number.isInteger(num) || num < 0) return null;
-  return num;
-}
 
 // The backend 422s out-of-range patience.
 function normalizeEarlyStoppingPatience(value: number): number {
@@ -526,6 +518,7 @@ export function buildTrainingStartPayload(
     finetune_language_layers: config.finetuneLanguageLayers,
     finetune_attention_modules: config.finetuneAttentionModules,
     finetune_mlp_modules: config.finetuneMLPModules,
+    ...(isMac && isGrpo ? { rl_auto_media: true } : {}),
     is_dataset_image: isEmbedding ? false : !!config.isDatasetImage,
     is_dataset_audio: isEmbedding || isDecision ? false : config.isDatasetAudio,
     is_embedding: isEmbedding && !isDecision,

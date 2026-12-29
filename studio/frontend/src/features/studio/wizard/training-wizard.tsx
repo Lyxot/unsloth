@@ -23,13 +23,15 @@ import {
   useSettingsDialogStore,
 } from "@/features/settings";
 import { TrainModelSelector } from "@/features/train-model-picker";
+import { PREFERENCE_METHODS } from "@/config/training";
+import { useRlMedia } from "@/features/training/hooks/use-rl-media";
 import { usePlatformStore } from "@/config/env";
 import {
   type DecisionCheckpoint,
   TRAINING_METHOD_META,
   TRAINING_METHOD_ORDER,
   isGrpoSupported,
-  isTextDataset,
+  isRlDatasetSupported,
   useTrainingConfigStore,
 } from "@/features/training";
 import { fetchSystemInfo } from "@/hooks/use-system";
@@ -129,7 +131,14 @@ function TrainingMethodSelect() {
         s.modelFormat !== "gguf" &&
         isGrpoSupported(s.modelType, s)),
   );
-  const textDataset = useTrainingConfigStore(isTextDataset);
+  const deviceType = usePlatformStore((state) => state.deviceType);
+  const media = useRlMedia();
+  const grpoRows = useTrainingConfigStore((state) =>
+    isRlDatasetSupported(state, deviceType, "grpo", media),
+  );
+  const preferenceRows = useTrainingConfigStore((state) =>
+    PREFERENCE_METHODS.some((method) => isRlDatasetSupported(state, deviceType, method, media)),
+  );
   const activeMeta = TRAINING_METHOD_META[trainingMethod];
   const activeLabel = activeMeta ? t(activeMeta.labelKey) : trainingMethod;
   return (
@@ -177,7 +186,7 @@ function TrainingMethodSelect() {
         ).map((method) => {
           const meta = TRAINING_METHOD_META[method];
           const needsTextDataset =
-            !textDataset && (method === "grpo" || method === "preference");
+            (method === "grpo" && !grpoRows) || (method === "preference" && !preferenceRows);
           return (
             <Tooltip key={method} delayDuration={300}>
               <TooltipTrigger asChild={true} disableClickToggle={true}>
@@ -194,7 +203,7 @@ function TrainingMethodSelect() {
                       <span className="flex flex-col">
                         {t(meta.labelKey)}
                         <span className="text-ui-11p5">
-                          {t("studio.wizard.methodNeedsTextDataset")}
+                          {t(deviceType === "mac" ? "studio.params.notSupportedAppleSilicon" : "studio.wizard.methodNeedsTextDataset")}
                         </span>
                       </span>
                     ) : (

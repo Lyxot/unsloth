@@ -41,7 +41,7 @@ import {
   shouldUseVisionDatasetCheck,
 } from "./fresh-dataset-check";
 import { isMissingLocalDatasetCacheError } from "./local-cache-errors";
-import { isRawTextDatasetFormat } from "./training-methods";
+import { isRawTextDatasetFormat, rlDatasetSelection } from "./training-methods";
 import { normalizeTrainingStartError } from "./training-start-errors";
 import { createTrainingStartInputIdentity } from "./training-start-inputs";
 import {
@@ -629,6 +629,7 @@ async function checkSelectedDataset(
 
   try {
     const check = await checkDatasetFormat({
+      rl: usePlatformStore.getState().deviceType === "mac" ? rlDatasetSelection(config) : undefined,
       datasetName,
       hfToken,
       subset: config.datasetSubset,
@@ -685,6 +686,7 @@ async function checkSelectedDataset(
 
   const fallbackConfig = attempt.config;
   const check = await checkDatasetFormat({
+    rl: usePlatformStore.getState().deviceType === "mac" ? rlDatasetSelection(fallbackConfig) : undefined,
     datasetName,
     hfToken,
     subset: fallbackConfig.datasetSubset,

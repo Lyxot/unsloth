@@ -9,7 +9,10 @@ import type {
   UploadDatasetResponse,
 } from "../types/datasets";
 
+import type { rlDatasetSelection } from "../lib/training-methods";
+
 type CheckDatasetFormatArgs = {
+  rl?: ReturnType<typeof rlDatasetSelection>;
   datasetName: string;
   hfToken: string | null;
   subset?: string | null;
@@ -66,6 +69,7 @@ async function readDatasetFormatError(
 }
 
 export async function checkDatasetFormat({
+  rl,
   datasetName,
   hfToken,
   subset,
@@ -83,6 +87,7 @@ export async function checkDatasetFormat({
       ...hubTokenHeader(hfToken),
     },
     body: JSON.stringify({
+      ...rl,
       dataset_name: datasetName,
       subset: subset || undefined,
       train_split: split || "train",

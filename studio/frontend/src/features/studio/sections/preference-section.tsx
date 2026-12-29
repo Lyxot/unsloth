@@ -15,7 +15,8 @@ import {
   type PreferenceLossType,
   type PreferenceMethod,
 } from "@/config/training";
-import { preferenceLossTypes, useTrainingConfigStore } from "@/features/training";
+import { useRlMedia } from "@/features/training/hooks/use-rl-media";
+import { isRlDatasetSupported, preferenceLossTypes, useTrainingConfigStore } from "@/features/training";
 import { type TranslationKey, useT } from "@/i18n";
 import type { ReactElement } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -58,6 +59,9 @@ const COLUMN_LABEL_KEYS: Record<ColumnField, TranslationKey> = {
 /** DPO / ORPO / KTO settings and the dataset column mapping; shown while the preference method is selected. */
 export function PreferenceSection(): ReactElement | null {
   const t = useT();
+  const media = useRlMedia();
+  const image = useTrainingConfigStore((state) => state.isDatasetImage);
+  const audio = useTrainingConfigStore((state) => state.isDatasetAudio);
   const { isPreference, preference, setPreference } = useTrainingConfigStore(
     useShallow((state) => ({
       isPreference: state.trainingMethod === "preference",
@@ -102,7 +106,13 @@ export function PreferenceSection(): ReactElement | null {
           </SelectTrigger>
           <SelectContent>
             {PREFERENCE_METHODS.map((method) => (
-              <SelectItem key={method} value={method}>
+              <SelectItem
+                key={method}
+                value={method}
+                disabled={!!media && !isRlDatasetSupported(
+                  { isDatasetImage: image, isDatasetAudio: audio }, "mac", method, media,
+                )}
+              >
                 {METHOD_LABELS[method]}
               </SelectItem>
             ))}
