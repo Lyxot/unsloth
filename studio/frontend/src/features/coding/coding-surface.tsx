@@ -327,7 +327,7 @@ export function CodingSurface({
   const transcriptArea = useRef<HTMLDivElement>(null);
   const roomy = useWiderThan(transcriptArea, CARD_BESIDE_COLUMN, isLanding);
   // The pinned card sits beside the column when the surface is wide enough for both.
-  const besideCard = statusShown && cardPinned && roomy ? "sm:pr-85" : "";
+  const besideCard = statusShown && cardPinned && roomy;
   const canEdit = isLanding ? !landing?.starting : codingCanEdit(state, run);
   const disabledProviders = useExternalProvidersStore((store) => store.disabledProviders);
   const [pickerBlocked, setPickerBlocked] = useState<string | null>(isLanding ? null : "Waiting for models.");
@@ -603,7 +603,7 @@ export function CodingSurface({
           <>
             <div
               ref={transcriptArea}
-              className={`relative flex min-h-[clamp(2.5rem,100cqh-41rem,6rem)] min-w-0 flex-1 flex-col ${besideCard}`}
+              className="relative flex min-h-[clamp(2.5rem,100cqh-41rem,6rem)] min-w-0 flex-1 flex-col"
             >
               {/* Reserve the line before the first usage or Git update, so the prompt stays put. */}
               {run && state && conversationId && (
@@ -621,7 +621,7 @@ export function CodingSurface({
               )}
               <section
                 ref={viewport}
-                className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-5 [scrollbar-gutter:stable_both-edges] focus-visible:outline-none"
+                className={`relative min-h-0 min-w-0 flex-1 overflow-y-auto pl-5 [scrollbar-gutter:stable_both-edges] focus-visible:outline-none ${besideCard ? "pr-90" : "pr-5"}`}
                 style={{ overflowAnchor: "none" }}
                 data-testid="coding-transcript"
                 data-coding-transcript=""
@@ -720,7 +720,7 @@ export function CodingSurface({
                 </div>
               </section>
               {(reading.away || state?.viewingEarlier) && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                <div className={`pointer-events-none absolute inset-x-0 bottom-3 flex justify-center ${besideCard ? "pr-85" : ""}`}>
                   <Button
                     variant="outline"
                     size="icon-sm"

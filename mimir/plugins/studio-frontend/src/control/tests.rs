@@ -97,6 +97,10 @@ fn numeric_usage_preserves_confirmed_estimated_and_omits_provider_data() {
         10
     );
     assert_eq!(diagnostics.usage()["context_window"], 1000);
+    assert_eq!(
+        diagnostics.usage()["prompt_tokens"]["estimate"],
+        json!({"system":20,"tools":30,"messages":40,"results":5,"attachments":5})
+    );
     let usage = agent::Usage {
         input_tokens: 9,
         output_tokens: 8,
@@ -110,7 +114,7 @@ fn numeric_usage_preserves_confirmed_estimated_and_omits_provider_data() {
         &event(
             observed::Event::CumulativeUsage(observed::CumulativeUsage {
                 request: usage.clone(),
-                cumulative: usage,
+                cumulative: usage.clone(),
             }),
             2,
         ),
@@ -121,7 +125,38 @@ fn numeric_usage_preserves_confirmed_estimated_and_omits_provider_data() {
         diagnostics.usage()["request_usage"],
         json!({"input_tokens":9,"output_tokens":8})
     );
+    assert!(diagnostics.usage()["last_call"].is_null());
+    let completed = observed::TurnCompleted {
+        turn: 1,
+        stop_reason: "end_turn".into(),
+        usage,
+    };
+    diagnostics.event(
+        &event(observed::Event::TurnCompleted(completed), 3),
+        Instant::now(),
+        0,
+    );
+    assert_eq!(
+        diagnostics.usage()["last_call"],
+        json!({"input_tokens":9,"output_tokens":8,"cache_read_tokens":6,"cache_write_tokens":5})
+    );
     assert!(!diagnostics.usage().to_string().contains("PRIVATE"));
+    let mut state: api::ViewState = serde_json::from_value(json!({
+        "info":{"id":"chat","cwd":"/project","title":null,"live":true},
+        "configuration":{"provider":"studio-local","model":"a","reasoning":null,"mode":"build"},
+        "active_request":null,"requests":[],"plan":null,"goal":null,"user_requests":[],
+        "goal_controls":{"revision":"revision","actions":[]}
+    })).unwrap();
+    diagnostics.reconcile(&state);
+    state.running_configuration = Some(state.configuration.clone());
+    state.configuration.provider = Some("cloud".into());
+    diagnostics.reconcile(&state);
+    assert_eq!(diagnostics.usage()["context_window"], 1000);
+    state.running_configuration = None;
+    diagnostics.reconcile(&state);
+    for key in ["context_window", "prompt_tokens", "last_call", "request_usage"] {
+        assert!(diagnostics.usage()[key].is_null(), "{key}");
+    }
 }
 #[test]
 fn compression_phase_is_not_terminal_cleanup_and_failure_details_are_private() {

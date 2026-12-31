@@ -112,6 +112,8 @@ pub struct Diagnostics {
     prompt: Option<Value>,
     context_window: Option<u64>,
     request_usage: Option<Value>,
+    last_call: Option<Value>,
+    route: Option<(Option<String>, Option<String>)>,
     execution: Option<Value>,
     response_started: Option<Instant>,
     last_response: Option<Value>,
@@ -123,7 +125,7 @@ pub struct Diagnostics {
 impl Diagnostics {
     pub fn usage(&self) -> Value {
         json!({"prompt_tokens":self.prompt,"context_window":self.context_window,
-            "request_usage":self.request_usage,"execution":self.execution,
+            "request_usage":self.request_usage,"last_call":self.last_call,"execution":self.execution,
             "last_response":self.last_response,"stale":self.stale})
     }
     pub fn compression(&self) -> &Option<Value> {
@@ -133,6 +135,16 @@ impl Diagnostics {
         self.compression = Some(json!({"request_id":request,"status":"running","phase":null}));
     }
     pub fn reconcile(&mut self, state: &api::ViewState) {
+        let active = state.running_configuration.as_ref().unwrap_or(&state.configuration);
+        let route = (active.provider.clone(), active.model.clone());
+        if self.route.as_ref().is_some_and(|previous| previous != &route) {
+            self.context_window = None;
+            self.prompt = None;
+            self.last_call = None;
+            self.last_response = None;
+            self.request_usage = None;
+        }
+        self.route = Some(route);
         let Some(value) = self.compression.as_mut() else {
             return;
         };
@@ -215,6 +227,7 @@ impl Diagnostics {
         match &value.observation.event {
             Event::InputAccepted(_) => {
                 self.request_usage = None;
+                self.last_call = None;
                 self.execution = None;
                 self.response_started = None;
                 self.last_response = None;
@@ -228,7 +241,14 @@ impl Diagnostics {
             Event::ContextSnapshot(v) => {
                 self.prompt = Some(
                     json!({"used_prompt_tokens":v.used_prompt_tokens,"confirmed_prompt_tokens":v.confirmed_prompt_tokens,
-                    "estimated_tail_tokens":v.estimated_tail_tokens,"provider_confirmed":v.provider_confirmed}),
+                    "estimated_tail_tokens":v.estimated_tail_tokens,"provider_confirmed":v.provider_confirmed,
+                    "estimate":{
+                        "system":v.system_prompt_tokens,
+                        "tools":v.tool_definitions_tokens,
+                        "messages":v.conversation_history_tokens,
+                        "results":v.tool_results_tokens,
+                        "attachments":v.attachments_tokens
+                    }}),
                 );
                 self.context_window = Some(v.context_window);
                 self.stale = false;
@@ -240,6 +260,11 @@ impl Diagnostics {
             Event::CumulativeUsage(v) => self.request_usage = Some(usage(&v.request)),
             Event::TurnCompleted(v) => {
                 self.request_usage = Some(usage(&v.usage));
+                // RunComplete carries the session total, not the last provider call.
+                self.last_call = (v.usage.input_tokens > 0 || v.usage.output_tokens > 0).then(|| {
+                    json!({"input_tokens":v.usage.input_tokens,"output_tokens":v.usage.output_tokens,
+                        "cache_read_tokens":v.usage.cache_read_tokens,"cache_write_tokens":v.usage.cache_write_tokens})
+                });
                 let started = self.response_started.take();
                 self.last_response = started
                     .filter(|_| v.usage.output_tokens > 0)

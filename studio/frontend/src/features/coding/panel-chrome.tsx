@@ -10,7 +10,9 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { ContextUsageBar } from "@/features/chat";
+import { Button } from "@/components/ui/button";
+import { ContextSummary, type ContextSummaryData } from "@/components/context-summary";
+import { ContextUsageBar, type RenderContextUsage } from "@/features/chat";
 import { CHAT_MENU_TRIGGER } from "@/features/chat/components/chat-header-menu";
 import {
   SummaryRow,
@@ -48,6 +50,7 @@ import {
 import { useCodingTiles } from "./panel-new-tab";
 import { projectName } from "./project-name";
 import type { CodingRun, CodingRunState } from "./run-session";
+import { canCompact, compactAction } from "./status-card";
 import { todoCounts } from "./todos";
 import { toContextUsage, todoList } from "./workspace-model";
 
@@ -107,14 +110,102 @@ export function CodingPanelToggle() {
 export function CodingContextUsage({ run }: { run: CodingRun | null }) {
   const state = useRunState(run);
   const usage = toContextUsage(state?.native?.usage);
-  if (!usage) return null;
+  if (!usage || !state || !run) return null;
   return (
     <ContextUsageBar
       used={usage.used}
       total={usage.window}
       estimated={usage.estimated}
       className="@max-[480px]:max-w-(--compact)"
+      cloud={(state.native?.running_configuration ?? state.native?.configuration)?.provider !== "studio-local"}
       limitAdvice="none"
+      estimateDescription={state.native?.usage?.stale
+        ? "From the previous request. Waiting for a fresh count."
+        : "Includes an estimate of messages and tool results since the last count."}
+      renderPanel={(renderUsage) => (
+        <CodingContextPanel run={run} state={state} renderUsage={renderUsage} />
+      )}
+    />
+  );
+}
+
+function localBreakdown(state: CodingRunState): ContextSummaryData | undefined {
+  const native = state.native;
+  if (!native || (native.running_configuration ?? native.configuration).provider !== "studio-local") return;
+  const usage = toContextUsage(native.usage);
+  const parts = native.usage?.prompt_tokens?.estimate;
+  if (!parts || !usage || native.usage?.stale || usage.used <= 0) return;
+  // Older runtimes only count messages in the snapshot after a reply.
+  if (!parts.system && !parts.tools) return;
+  const rows = [
+    { key: "system", label: "System prompt", tokens: parts.system, color: "var(--color-violet-400)" },
+    { key: "tools", label: "Tools", tokens: parts.tools, color: "var(--color-amber-400)" },
+    { key: "messages", label: "Messages", tokens: parts.messages, color: "var(--color-sky-400)" },
+    { key: "results", label: "Tool results", tokens: parts.results, color: "var(--color-teal-400)" },
+    { key: "attachments", label: "Attachments", tokens: parts.attachments, color: "var(--color-indigo-400)" },
+  ];
+  const total = rows.reduce((sum, row) => sum + row.tokens, 0);
+  if (!Number.isFinite(total) || total <= 0) return;
+  // Weight the current count by the native estimates. Rounding cumulative totals keeps the sum exact.
+  let seen = 0;
+  let used = 0;
+  const segments = rows.map((row) => {
+    seen += row.tokens;
+    const next = Math.round(usage.used * seen / total);
+    const tokens = next - used;
+    used = next;
+    return { ...row, tokens };
+  }).filter((row) => row.tokens > 0);
+  return { used, capacity: usage.window, segments };
+}
+
+function CodingContextPanel({ run, state, renderUsage }: {
+  run: CodingRun; state: CodingRunState; renderUsage: RenderContextUsage;
+}) {
+  const discover = canCompact(state) && !state.commands && !state.commandError;
+  useEffect(() => {
+    if (discover) void run.discoverCommands();
+  }, [discover, run]);
+  const compact = compactAction(run, state);
+  const data = localBreakdown(state);
+  const usage = state.native?.usage;
+  const counts = !usage?.stale && usage?.last_call;
+  const details = (
+    <>
+      {renderUsage()}
+      {counts && (
+        <div className="mt-2 grid gap-1 border-t border-border/40 pt-2.5 text-ui-13 tabular-nums">
+          <div className="font-medium">Latest model call</div>
+          {([
+            ["Input tokens", counts.input_tokens],
+            ["Output tokens", counts.output_tokens],
+            ["Cache hits", counts.cache_read_tokens || undefined],
+            ["Cache writes", counts.cache_write_tokens || undefined],
+          ] as const).map(([label, value]) =>
+            value != null && (
+              <div key={label} className="flex justify-between gap-4">
+                <span className="text-muted-foreground">{label}</span>{value.toLocaleString()}
+              </div>
+            ),
+          )}
+          <p className="text-ui-11 text-muted-foreground">These counts cover one model call, including any cached input.</p>
+        </div>
+      )}
+    </>
+  );
+  return (
+    <ContextSummary
+      data={data}
+      technicalDetails={data && details}
+      beforeDetails={
+        <>
+          {data ? <p className="text-ui-11 text-muted-foreground">Estimated breakdown based on the latest context snapshot.</p> : details}
+          <div className="flex items-center gap-3 border-t border-border/40 pt-3">
+            <p className="grow text-ui-12 text-muted-foreground">Code compacts automatically to make room for replies.</p>
+            {compact && <Button size="sm" variant="secondary" className="rounded-full" onClick={compact}>Compact</Button>}
+          </div>
+        </>
+      }
     />
   );
 }

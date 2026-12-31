@@ -743,7 +743,7 @@ function ContextRing({ percent, high }: { percent: number; high: boolean }) {
   );
 }
 
-function shouldOfferCompact(view: CodingWorkspaceView, state: CodingRunState) {
+export function canCompact(state: CodingRunState) {
   const native = state.native;
   if (!native || codingModeControlReason(state) || native.user_requests.length ||
       native.active_request || native.compression?.status === "running" ||
@@ -754,7 +754,16 @@ function shouldOfferCompact(view: CodingWorkspaceView, state: CodingRunState) {
   if (result?.outcome === "submitted" && state.completion?.request_id !== result.request_id &&
       native.compression?.request_id !== result.request_id &&
       !native.requests.some((row) => row.id === result.request_id)) return false;
-  return view.context?.high || codingRunCompletion(state)?.stop_reason === "context_overflow";
+  return true;
+}
+
+export function compactAction(run: CodingRun, state: CodingRunState) {
+  const command = state.commands?.find((item) =>
+    item.name === "compact" || item.aliases.includes("compact"),
+  );
+  return command && canCompact(state)
+    ? () => void run.executeCommand(command.name).catch(() => {})
+    : null;
 }
 
 /** The running turn's time so far, ticking each second. */
@@ -1207,17 +1216,13 @@ export function StatusCardView({
     focusAfterToggle.current = false;
     button.focus({ preventScroll: true });
   };
-  const needed = shouldOfferCompact(view, state);
+  const needed = canCompact(state) &&
+    (view.context?.high || codingRunCompletion(state)?.stop_reason === "context_overflow");
   const discover = needed && !state.commands;
   useEffect(() => {
     if (discover && !run?.getSnapshot().commandError) void run?.discoverCommands();
   }, [run, discover]);
-  const command = needed && state.commands?.find((item) =>
-    item.name === "compact" || item.aliases.includes("compact"),
-  );
-  const compact = command && run
-    ? () => void run.executeCommand(command.name).catch(() => {})
-    : null;
+  const compact = needed && run ? compactAction(run, state) : null;
   if (!pinned)
     return (
       <StatusPill
