@@ -19,7 +19,6 @@ import {
   FileText,
   Folder,
   LoaderCircle,
-  Paperclip,
   Sparkles,
   Square,
   X,
@@ -73,6 +72,7 @@ import { ComposerDecisionHost, decisionOwnsInput } from "./composer-decisions";
 import type { GoalDraftValues } from "./goal";
 import { GoalDraftChips, LandingGoalDraft, openGoalDraft } from "./goal-draft";
 import { composerToolbarChips } from "./composer-toolbar";
+import { ComposerActions } from "./composer-actions";
 import { submitCodingDraft } from "./run-runtime";
 import {
   type CodingRun,
@@ -106,6 +106,7 @@ const failure = (reason: unknown, what: string) =>
   `${reason instanceof Error ? reason.message : `${what} discovery failed.`} Retry.`;
 type Menu = {
   kind: "mention" | "command";
+  fromActions?: boolean;
   start: number;
   end: number;
   query: string;
@@ -160,6 +161,7 @@ export function CodingComposer({
   onStart,
   starting = false,
   autoSend = false,
+  pendingFirstSend = autoSend,
   autoSendTarget,
   onAutoSent,
   onStartGoal,
@@ -183,6 +185,7 @@ export function CodingComposer({
   starting?: boolean;
   /** Send the carried new-conversation draft once this owner accepts it. */
   autoSend?: boolean;
+  pendingFirstSend?: boolean;
   autoSendTarget?: { provider?: string; model?: string } | null;
   onAutoSent?: () => void;
   /** New conversation: Start goal creates the conversation, which starts the goal. */
@@ -415,7 +418,7 @@ export function CodingComposer({
   const current = active !== null ? items[active] : undefined;
   const close = (dismiss = false) => {
     menuOpen.current = false;
-    dismissed.current = dismiss ? menu : null;
+    dismissed.current = dismiss && !menu?.fromActions ? menu : null;
     setMenu(null);
     setCategory("all");
     setActive(null);
@@ -444,7 +447,7 @@ export function CodingComposer({
     const text = node?.value ?? composer.getState().text;
     draft.syncText(text);
     // The live token at the caret, not a possibly older rendered menu range.
-    const live = node ? mentionQuery(text, node.selectionStart) : null;
+    const live = node && !menu?.fromActions ? mentionQuery(text, node.selectionStart) : null;
     const start = live?.start ?? menu?.start ?? text.length;
     const end = live?.end ?? menu?.end ?? start;
     try {
@@ -619,6 +622,10 @@ export function CodingComposer({
   // ordinary prompt and its draft stay mounted underneath.
   const decision = state ? composerDecision(state) : null;
   const ownsInput = decisionOwnsInput(decision) || (landing && landingGoal);
+  const actionsDisabled = !canEdit || ownsInput || starting || pendingFirstSend;
+  useLayoutEffect(() => {
+    if (menu && actionsDisabled) close();
+  });
   useLayoutEffect(() => {
     // A hidden prompt can stay focused until paint. Release it before the
     // incoming decision checks for free focus, leaving other controls alone.
@@ -955,16 +962,25 @@ export function CodingComposer({
             />
           </div>
           <div className="unsloth-composer-left" ref={pillRowRef} data-pill-compact={pillCompact}>
-            {decision?.kind !== "goal_draft" && !landingGoal && <button
-              type="button"
-              aria-label="Attach images"
-              title={IMAGE_LIMITS}
-              className="unsloth-composer-plus focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              disabled={!canEdit}
-              onClick={() => files.current?.click()}
-            >
-              <Paperclip className="size-4.5" aria-hidden="true" />
-            </button>}
+            <div className={decision?.kind === "goal_draft" || landingGoal ? "hidden" : "contents"}>
+              <ComposerActions
+                draft={draft}
+                disabled={actionsDisabled}
+                canMention={Boolean(conversationId && connected)}
+                input={input}
+                attach={() => files.current?.click()}
+                commitText={commitText}
+                mention={() => {
+                  const node = input.current;
+                  if (!node) return;
+                  setCategory("all");
+                  flushSync(() => openAt({
+                    kind: "mention", fromActions: true, query: "", start: node.selectionStart, end: node.selectionEnd,
+                  }));
+                  document.getElementById(LIST_ID + "-search")?.focus();
+                }}
+              />
+            </div>
             {busy && (
               <FollowUpMenu
                 delivery={followUps.delivery}

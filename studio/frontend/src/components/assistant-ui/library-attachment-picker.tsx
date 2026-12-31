@@ -95,7 +95,15 @@ function attachmentLimit(item: LibraryItem): number {
 
 const NO_FOLDERS: LibraryActions["folders"] = [];
 
-export function LibraryAttachmentPicker({ onClose }: { onClose: () => void }) {
+export function LibraryAttachmentPicker({ onClose, images, onCloseAutoFocus }: {
+  onClose: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
+  images?: {
+    accepts: (item: LibraryItem) => boolean;
+    maxBytes: number;
+    add: (file: File) => Promise<void>;
+  };
+}) {
   const t = useT();
   const locale = useLocale();
   const aui = useAui();
@@ -160,15 +168,16 @@ export function LibraryAttachmentPicker({ onClose }: { onClose: () => void }) {
     attach.current = createLibraryComposerAttachment<LibraryItem>({
       getTarget: () => currentTarget.current,
       getSession: getAuthSessionEpoch,
-      isEditing: () => valid() && aui.composer().getState().isEditing,
-      read: (item) => libraryItemFile(item, attachmentLimit(item)),
-      add: (file) => aui.composer().addAttachment(file),
+      isEditing: () => valid() && (images != null || aui.composer().getState().isEditing),
+      read: (item) => libraryItemFile(item, images?.maxBytes ?? attachmentLimit(item)),
+      add: (file) => images ? images.add(file) : aui.composer().addAttachment(file),
     });
-  }, [aui, valid]);
+  }, [aui, valid, images]);
 
   const results = useMemo(() => {
     const search = query.trim().toLocaleLowerCase();
     return items
+      .filter((item) => !images || images.accepts(item))
       .filter((item) =>
         `${searchNames(item).join(" ")} ${item.fileName ?? ""}`
           .toLocaleLowerCase()
@@ -176,7 +185,7 @@ export function LibraryAttachmentPicker({ onClose }: { onClose: () => void }) {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 200);
-  }, [items, query]);
+  }, [items, query, images]);
 
 
   const [before] = useState(() => getPlayback().track?.id);
@@ -209,7 +218,7 @@ export function LibraryAttachmentPicker({ onClose }: { onClose: () => void }) {
       // Sizes first, so a too-large file stops the batch before any is added.
       for (const item of picked) {
         current = item;
-        if (item.sizeBytes !== null && item.sizeBytes > attachmentLimit(item))
+        if (item.sizeBytes !== null && item.sizeBytes > (images?.maxBytes ?? attachmentLimit(item)))
           throw new LibraryFileTooLarge(item.name);
       }
       for (const item of picked) {
@@ -259,7 +268,7 @@ export function LibraryAttachmentPicker({ onClose }: { onClose: () => void }) {
         if (!open) onClose();
       }}
     >
-      <DialogContent className="library-pick flex max-h-[min(85dvh,46rem)] flex-col gap-5 rounded-[calc(24px*var(--ui-space-scale,1))] pr-[calc(24px*var(--ui-space-scale,1))] pl-[calc(30px*var(--ui-space-scale,1))] pt-7 pb-0 sm:max-w-[calc(47rem*var(--ui-space-scale,1))]">
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus} className="library-pick flex max-h-[min(85dvh,46rem)] flex-col gap-5 rounded-[calc(24px*var(--ui-space-scale,1))] pr-[calc(24px*var(--ui-space-scale,1))] pl-[calc(30px*var(--ui-space-scale,1))] pt-7 pb-0 sm:max-w-[calc(47rem*var(--ui-space-scale,1))]">
         <DialogHeader>
           <DialogTitle className="text-[calc(20px*var(--ui-space-scale,1))] font-semibold">Add from Library</DialogTitle>
           <DialogDescription className="sr-only">

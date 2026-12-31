@@ -117,6 +117,7 @@ const composer = loadWithStubs<typeof Composer>(
     "@/lib/composer-scroll-fade": { markComposerScrollEdges: () => {} },
     ...followUpControls,
     "./composer-decisions": { ComposerDecisionHost: () => null, decisionOwnsInput: () => false },
+      "./composer-actions": { ComposerActions: "composer-actions" },
       "./composer-toolbar": { composerToolbarChips: [] },
       "./goal-draft": { openGoalDraft: () => {} },
       "./workspace-model": { composerDecision: () => null, composerPlaceholder: () => "Do anything…" },

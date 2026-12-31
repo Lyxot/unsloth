@@ -252,6 +252,18 @@ test("keyboard stepping wraps and skips disabled identities; no selectable optio
   assert.equal(stepMention([], null, 1), null);
 });
 
+test("menu insertion separates a mention from preceding text and shifts following identities", () => {
+  const draft = createInputDraft();
+  draft.syncText("é now ");
+  draft.selectMention({ kind: "skill", skill: lint }, 6, 6);
+  const next = draft.selectMention({ kind: "subagent", subagent: explorer }, 1, 1);
+  assert.equal(next.text, "é @explorer now @lint ");
+  assert.equal(next.cursor, 12);
+  const extras = draft.input(next.text);
+  assert.deepEqual(extras.subagent_mentions, [{ name: "explorer", start: 3, end: 12 }]);
+  assert.deepEqual(extras.skill_mentions, [{ name: "lint", start: 17, end: 22 }]);
+});
+
 test("selected subagents and skills keep exact native identity and UTF-8 ranges", () => {
   const draft = createInputDraft();
   draft.syncText("😀 use ");

@@ -299,6 +299,7 @@ function loadComposer(
       "@/lib/composer-scroll-fade": { markComposerScrollEdges: () => {} },
       ...followUpControls,
       "./composer-decisions": { ComposerDecisionHost: () => null, decisionOwnsInput: () => ownsInput },
+      "./composer-actions": { ComposerActions: "composer-actions" },
       "./composer-toolbar": { composerToolbarChips: [] },
       "./goal-draft": { openGoalDraft: () => {} },
       "./workspace-model": { composerDecision: () => null, composerPlaceholder: () => "Do anything…" },

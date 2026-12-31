@@ -3,6 +3,12 @@
 
 import { insertAtCaret } from "../utils/rich-paste";
 
+export function savedPromptInsertion(value: string, start: number, end: number, text: string) {
+  const gap = (side: string, newlines: RegExp) =>
+    side ? "\n".repeat(2 - Math.min(2, side.match(newlines)![0].length)) : "";
+  return gap(value.slice(0, start), /\n*$/) + text + gap(value.slice(end), /^\n*/);
+}
+
 export function insertSavedPrompt(
   input: HTMLTextAreaElement | null,
   text: string,
@@ -15,11 +21,7 @@ export function insertSavedPrompt(
   // Let the menu or dialog free focus.
   requestAnimationFrame(() => {
     const { selectionStart, selectionEnd, value } = input;
-    const before = value.slice(0, selectionStart);
-    const after = value.slice(selectionEnd);
-    const gap = (side: string, newlines: RegExp) =>
-      side ? "\n".repeat(2 - Math.min(2, side.match(newlines)![0].length)) : "";
-    const insert = gap(before, /\n*$/) + text + gap(after, /^\n*/);
+    const insert = savedPromptInsertion(value, selectionStart, selectionEnd, text);
     insertAtCaret(input, insert, (next, caret) => {
       setText(next);
       requestAnimationFrame(() => input.setSelectionRange(caret, caret));

@@ -524,6 +524,7 @@ export function CodingSurface({
       onStart={isLanding ? landing?.onStart : undefined}
       starting={Boolean(landing?.starting)}
       autoSendTarget={autoSendTarget}
+      pendingFirstSend={autoSend}
       autoSend={autoSend && (!cwd || Boolean(state?.terminalPermissions))}
       onAutoSent={onAutoSent}
       onStartGoal={isLanding ? landing?.onStartGoal : undefined}

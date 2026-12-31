@@ -306,11 +306,14 @@ export function createInputDraft() {
       );
       if (kept.length >= MAX_MENTIONS)
         throw new Error(`Select at most ${MAX_MENTIONS} mentions per prompt.`);
-      const text = `${state.text.slice(0, start)}${token} ${state.text.slice(end)}`;
+      const before = state.text.slice(0, start);
+      const gap = before && !/[\s([{>]$/.test(before) ? " " : "";
+      const after = state.text.slice(end);
+      const text = `${before}${gap}${token}${after.startsWith(" ") ? "" : " "}${after}`;
       // A selected insertion supplies the actual replacement range. Inferring
       // edits from equal tokens can misidentify prepend as append and duplicate
       // ranges; shift untouched associations using the explicit edit instead.
-      const delta = token.length + 1 - (end - start);
+      const delta = text.length - state.text.length;
       const mentions = kept.map((mention) =>
         mention.start >= end
           ? {
@@ -320,6 +323,7 @@ export function createInputDraft() {
             }
           : mention,
       );
+      start += gap.length;
       const selected: DraftMention =
         choice.kind === "skill"
           ? {
