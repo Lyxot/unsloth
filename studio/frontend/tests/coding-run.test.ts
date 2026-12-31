@@ -2827,6 +2827,115 @@ test("restored interrupted request preserves unavailable model identity and only
     "late native state does not permit a duplicate continuation",
   );
   assert.equal(h.run.getSnapshot().rows[0].text, "Partial saved work");
+  await h.event({ type: "state", state: interrupted });
+  assert.equal(h.run.getSnapshot().continuationRequested, "original-accepted");
+  assert.equal(codingCanContinue(h.run.getSnapshot()), false);
+  const finished = native("request");
+  finished.active_request = null;
+  finished.requests[0].status = "completed";
+  await h.event({ type: "state", state: finished });
+  assert.equal(h.run.getSnapshot().continuationRequested, null);
+  h.run.detach();
+});
+
+test("Continue waits for send readiness and can retry after a definite rejection", async () => {
+  const h = harness();
+  const interrupted = native();
+  interrupted.requests = [{ id: "old", status: "interrupted", submission_key: "old-key" }];
+  await h.start(interrupted);
+  const ready = h.run.getSnapshot();
+  assert.equal(codingCanContinue({ ...ready, configuring: true }), false);
+  assert.equal(codingCanContinue({ ...ready, commandBusy: true }), false);
+  h.setSubmitError(Object.assign(new Error("Rejected"), { admissionRejected: true }));
+  await h.run.continueInterruptedWork();
+  assert.equal(codingCanContinue(h.run.getSnapshot()), true);
+  assert.equal(h.run.getSnapshot().rejectedSubmission ?? null, null);
+  assert.equal(h.run.getSnapshot().error, "Rejected");
+  h.run.detach();
+});
+
+test("Continue preflight failures do not create an editable draft", async () => {
+  for (const fault of ["disabled", "permissions", "storage", "detach", "disable on save"]) {
+    let disabled = fault === "disabled";
+    const guarded = fault === "permissions" ? guardedRun() : null;
+    const h = guarded ?? harness(undefined, undefined, () => disabled ? [{ id: "example" }] : []);
+    const interrupted = native();
+    interrupted.configuration.provider = "studio-connection-example";
+    interrupted.requests = [{ id: "old", status: "interrupted", submission_key: "old-key" }];
+    await h.start(interrupted);
+    if (guarded) {
+      await guarded.run.refreshTerminalPermissions();
+      guarded.policy.edits = "allow";
+    }
+    const save = h.storage.setItem.bind(h.storage);
+    h.storage.setItem = (name, value) => {
+      if (fault === "storage") throw new Error("Storage full");
+      save(name, value);
+      if (fault === "detach") h.run.detach();
+      if (fault === "disable on save") disabled = true;
+    };
+    await h.run.continueInterruptedWork();
+    assert.ok(h.run.getSnapshot().error || h.run.getSnapshot().storageError, fault);
+    assert.deepEqual(h.submissions, [], fault);
+    assert.equal(h.run.getSnapshot().rejectedSubmission ?? null, null, fault);
+    h.run.detach();
+  }
+});
+
+test("Continue preserves an earlier unsent draft on cancellation and rejection", async () => {
+  const h = harness();
+  const interrupted = native();
+  interrupted.requests = [{ id: "old", status: "interrupted", submission_key: "old-key" }];
+  await h.start(interrupted);
+  const draft = { text: "Keep this edit" };
+  h.run.retainUnsent(draft, new Error("Busy"));
+  h.setSubmitError(new CodingOverlapError(overlap));
+  await h.run.continueInterruptedWork();
+  assert.ok(h.run.getSnapshot().overlapWarning);
+  h.run.cancelOverlap();
+  assert.deepEqual(h.run.getSnapshot().rejectedSubmission, draft);
+  await h.run.continueInterruptedWork();
+  h.setSubmitError(Object.assign(new Error("Rejected"), { admissionRejected: true }));
+  await h.run.continueOverlap();
+  assert.equal(h.run.getSnapshot().error, "Rejected");
+  assert.deepEqual(h.run.getSnapshot().rejectedSubmission, draft);
+  assert.equal(codingCanContinue(h.run.getSnapshot()), true);
+  h.run.detach();
+});
+
+test("Continue retries after reload without restoring the generated prompt on refusal", async () => {
+  const h = harness();
+  const interrupted = native();
+  interrupted.requests = [{ id: "old", status: "interrupted", submission_key: "old-key" }];
+  await h.start(interrupted);
+  h.setSubmitError(new Error("Response lost"));
+  await h.run.continueInterruptedWork();
+  h.run.detach();
+  const reopened = harness(h.storage);
+  await reopened.start(interrupted);
+  assert.equal(codingCanContinue(reopened.run.getSnapshot()), false);
+  reopened.setSubmitError(Object.assign(new Error("Refused"), { admissionRejected: true }));
+  await reopened.run.retrySubmission();
+  assert.deepEqual(reopened.submissions, h.submissions);
+  assert.equal(reopened.run.getSnapshot().error, "Refused");
+  assert.equal(reopened.run.getSnapshot().rejectedSubmission ?? null, null);
+  assert.equal(codingCanContinue(reopened.run.getSnapshot()), true);
+  reopened.run.detach();
+});
+
+test("Continue stays locked when retry is accepted before the native state changes", async () => {
+  const h = harness();
+  const interrupted = native();
+  interrupted.requests = [{ id: "old", status: "interrupted", submission_key: "old-key" }];
+  await h.start(interrupted);
+  h.setSubmitError(new Error("Lost response"));
+  await h.run.continueInterruptedWork();
+  assert.equal(codingCanContinue(h.run.getSnapshot()), false);
+  h.setSubmitError(null);
+  await h.run.retrySubmission();
+  assert.equal(h.run.getSnapshot().uncertainSubmission, null);
+  await h.run.continueInterruptedWork();
+  assert.equal(h.submissions.length, 2);
   h.run.detach();
 });
 

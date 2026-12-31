@@ -18,10 +18,14 @@ export interface ImageManifestEntry {
 }
 export type ExpectedRoute = { provider: string; model: string };
 
-export interface PendingSubmission extends CodingInput {
+export interface PromptSubmission extends CodingInput {
+  key: string;
+  continuation?: true;
+}
+
+export interface PendingSubmission extends PromptSubmission {
   /** Kept with the delivery key across a lost acknowledgement and reload. */
   expected_route?: ExpectedRoute;
-  key: string;
   /** Present when the original image bytes live in the image store, not here. */
   image_manifest?: ImageManifestEntry[];
 }
@@ -183,6 +187,7 @@ export function pendingSubmissionStore(
       return {
         key: value.key,
         text: value.text,
+        ...(value.continuation === true ? { continuation: true as const } : {}),
         ...(value.expected_route
           ? {
               expected_route: {
@@ -212,6 +217,7 @@ export function pendingSubmissionStore(
       const record = {
         key: pending.key,
         expected_route: pending.expected_route,
+        continuation: pending.continuation,
         ...pendingInput(pending),
       };
       let manifest: ImageManifestEntry[] | undefined;
