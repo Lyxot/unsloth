@@ -171,9 +171,7 @@ impl Provider for OpenAiChatCompletions {
             self.thinking_toggle,
             &self.body_params,
         );
-        if crate::provider_http::is_loopback_url(&self.base_url) {
-            request::pass_thinking_to_template(&mut body);
-        }
+        request::prepare_for_local_template(&self.base_url, &mut body);
 
         let url = format!("{}/chat/completions", self.base_url);
         let (tx, rx) = mpsc::channel(256);
