@@ -329,6 +329,7 @@ test("a request that interrupts a goal draft leaves the draft's values as they w
         DropdownMenuTrigger: passthrough,
       },
       "lucide-react": { ChevronDown: "svg", ShieldCheck: "svg", Target: "svg" },
+      "./panel-prefs": { useCodingPanelPrefs: { getState: () => ({ goalTurnLimit: 50 }) } },
       "./goal": goalModule,
       "./workspace-model": { composerDecision: () => null },
     },
@@ -363,7 +364,7 @@ test("a request that interrupts a goal draft leaves the draft's values as they w
   // An approval took the composer and was answered: the same draft returns.
   assert.match(shown(), /Turn limit: 10 turns max/);
   draft.openGoalDraft(run, () => {});
-  assert.match(shown(), /Turn limit: 30 turns max/, "a new draft starts empty");
+  assert.match(shown(), /Turn limit: 50 turns max/, "a new draft uses the saved limit");
 });
 
 test("the goal strip shows for a goal, or while one is being started", () => {
@@ -647,6 +648,7 @@ test("Start and Save keep focus while busy and only release it if the user staye
       "react-dom": { createPortal: (node: unknown) => node },
       "@/components/ui/dropdown-menu": {},
       "lucide-react": {},
+      "./panel-prefs": { useCodingPanelPrefs: { getState: () => ({ goalTurnLimit: 50 }) } },
       "./goal": goalModule,
       "./workspace-model": { composerDecision },
     },

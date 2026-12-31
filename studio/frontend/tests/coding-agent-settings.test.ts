@@ -167,7 +167,7 @@ test("category preferences tolerate a browser that denies access to localStorage
 });
 
 test("Coding's pages are owner-only Settings tabs listed under one category", () => {
-  for (const tab of ["coding-models", "coding-skills", "coding-mcp"] as const) {
+  for (const tab of ["coding-models", "coding-workspace", "coding-skills", "coding-mcp"] as const) {
     assert.ok(SETTINGS_TABS.includes(tab), `${tab} is a persisted tab id`);
     assert.ok(OWNER_ONLY_SETTINGS_TABS.has(tab), `${tab} is owner-only`);
     assert.equal(resolveSettingsTab(tab, false), "general");
@@ -177,7 +177,7 @@ test("Coding's pages are owner-only Settings tabs listed under one category", ()
     assert.ok(SETTINGS_SEARCH_INDEX[tab].length > 0, `${tab} is searchable`);
   }
   const dialog = source("features/settings/settings-dialog.tsx");
-  for (const tab of ["coding-skills", "coding-mcp"]) {
+  for (const tab of ["coding-workspace", "coding-skills", "coding-mcp"]) {
     assert.match(
       dialog,
       new RegExp(`id: "${tab}",[^}]*category: "coding-agent"`),

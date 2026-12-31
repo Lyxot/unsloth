@@ -67,8 +67,7 @@ const { StatusCardView } = loadWithStubs<typeof StatusCardModule>(
       cn: (...names: unknown[]) => names.filter(Boolean).join(" "),
     },
     "lucide-react": new Proxy({}, { get: () => () => null }),
-    zustand: { create: () => () => () => ({}) },
-    "zustand/middleware": { persist: (store: unknown) => store },
+    "./panel-prefs": { useStatusCardPrefs: () => false },
     "./approval": approvalModule,
     // The menu as its items, each picking the action.
     "./commit-box": {

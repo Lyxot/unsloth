@@ -18,3 +18,7 @@ export {
 } from "./model-selection";
 export { ModelTargetPicker } from "./model-target-picker";
 export { exactTargetName, sameTarget } from "./model-targets";
+export { SidebarDisplayControls } from "./coding-sidebar/display-options";
+export { useCodingSidebarPrefs } from "./coding-sidebar/prefs";
+export { TURN_LIMITS } from "./goal";
+export { useCodingPanelPrefs, useStatusCardPrefs } from "./panel-prefs";

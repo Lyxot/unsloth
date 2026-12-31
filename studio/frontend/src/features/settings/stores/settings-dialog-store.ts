@@ -27,6 +27,7 @@ export const SETTINGS_TABS = [
   "remote-lan",
   "agents",
   "coding-models",
+  "coding-workspace",
   "coding-skills",
   "coding-mcp",
   "keyboard-shortcuts",

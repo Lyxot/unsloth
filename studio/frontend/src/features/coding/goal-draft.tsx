@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import { useCodingPanelPrefs } from "./panel-prefs";
 import { COMPOSER_SURFACE, useSurfaceRef } from "@/lib/surface-registry";
 import {
   DropdownMenu,
@@ -217,7 +218,7 @@ function GoalDraftForm({
   // Seeded as the draft opens, before the toolbar reads it in this render.
   if (draft.opening !== host.opening) {
     draft.opening = host.opening;
-    draft.values = draft.next ?? draftValues(host.goal);
+    draft.values = draft.next ?? draftValues(host.goal, useCodingPanelPrefs.getState().goalTurnLimit);
     draft.next = null;
   }
   const [values, change] = useDraft(host.draftKey);

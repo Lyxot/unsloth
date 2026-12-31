@@ -1936,6 +1936,7 @@ export const en = {
       description: "Manage your Unsloth preferences.",
       closeAriaLabel: "Close settings",
       searchPlaceholder: "Search settings…",
+      clearSearch: "Clear search",
       searchNoResults: "No settings found.",
       panelFailed: "This section could not be loaded.",
       panelReload: "Reload",
@@ -2239,6 +2240,19 @@ export const en = {
       about: "About",
     },
     codingAgent: {
+      workspace: {
+        title: "Workspace",
+        description: "Choose how Code displays chats and starts new goals.",
+        panels: "Panels and goals",
+        pin: "Keep workspace details open",
+        pinHint: "Show the status card when the window has room for it.",
+        limit: "Turn limit for new goals",
+        limitHint: "A goal can use multiple model calls per turn. Choose a limit to help control costs.",
+        unlimited: "No turn limit",
+        sidebar: "Code sidebar",
+        display: "Group and sort chats, adjust density, and choose which details to show.",
+        shared: "Shared with Chat",
+      },
       profile: {
         title: "Agent profile",
         open: "Open agent profile",

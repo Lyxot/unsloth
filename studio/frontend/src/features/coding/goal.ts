@@ -273,9 +273,9 @@ export interface GoalDraftValues {
   maxTurns: number | null;
 }
 
-export function draftValues(goal: Goal | null): GoalDraftValues {
+export function draftValues(goal: Goal | null, limit: number | null = DEFAULT_TURN_LIMIT): GoalDraftValues {
   if (!goal)
-    return { objective: "", doneWhen: "", maxTurns: DEFAULT_TURN_LIMIT };
+    return { objective: "", doneWhen: "", maxTurns: limit };
   return {
     // A clipped objective is only its start; never send it back as the whole goal.
     objective: goal.clipped ? "" : goal.objective,

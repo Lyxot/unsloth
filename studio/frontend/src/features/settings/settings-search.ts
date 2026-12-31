@@ -369,6 +369,12 @@ export const SETTINGS_SEARCH_INDEX: Record<SettingsTab, TranslationKey[]> = {
     "settings.codingAgent.profile.limit", "settings.codingAgent.profile.webTools",
     "settings.codingAgent.profile.provider",
   ],
+  "coding-workspace": [
+    "settings.codingAgent.profile.autoOpen", "settings.codingAgent.workspace.pin",
+    "settings.codingAgent.workspace.limit", "settings.codingAgent.workspace.sidebar",
+    "settings.codingAgent.workspace.display",
+    "settings.chat.composerPosition", "composerSettings.showContext",
+  ],
   "coding-skills": ["settings.codingAgent.skills.title"],
   "coding-mcp": ["settings.codingAgent.mcp.title"],
   connections: [],
