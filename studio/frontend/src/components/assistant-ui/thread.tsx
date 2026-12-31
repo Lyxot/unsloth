@@ -514,7 +514,7 @@ import {
   returnToDictation,
   setDictationComposer,
 } from "@/features/chat/utils/composer-dictation";
-import { registerStopReadingButton } from "@/features/chat/voice/active-speech";
+import { observeStopReadingButton } from "@/features/chat/voice/active-speech";
 import {
   micSendsAudioToModel,
   pickAudioForModel,
@@ -9535,21 +9535,7 @@ const MessageStopReading: FC = () => {
   const ref = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (!active || !ref.current) return;
-    let unregister: (() => void) | null = registerStopReadingButton();
-    const observer = new IntersectionObserver((entries) => {
-      const visible = entries.at(-1)?.isIntersecting === true;
-      if (visible) {
-        unregister ??= registerStopReadingButton();
-      } else {
-        unregister?.();
-        unregister = null;
-      }
-    });
-    observer.observe(ref.current);
-    return () => {
-      observer.disconnect();
-      unregister?.();
-    };
+    return observeStopReadingButton(ref.current);
   }, [active]);
   return (
     <ActionBarPrimitive.StopSpeaking asChild={true}>

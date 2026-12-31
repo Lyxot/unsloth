@@ -97,6 +97,7 @@ export type TranscriptBlock =
       row: CodingRow;
       text: string;
       turnEnd: boolean;
+      replyText?: string;
       /** The streaming tail of the active request. */
       live: boolean;
     }
@@ -397,9 +398,20 @@ function reusable(prior: TranscriptBlock | undefined, next: TranscriptBlock) {
     (next.kind !== "prose" ||
       (prior.kind === "prose" &&
         prior.text === next.text &&
+        prior.replyText === next.replyText &&
         prior.turnEnd === next.turnEnd &&
         prior.live === next.live))
   );
+}
+
+export function isReplyReasoning(
+  block: TranscriptBlock | undefined,
+  reply: TranscriptBlock | undefined,
+): boolean {
+  return block?.kind === "activity" && !block.live && reply?.kind === "prose" &&
+    !!reply.row.entry_id && block.items.every(
+      (item) => item.kind === "reasoning" && item.row.entry_id === reply.row.entry_id,
+    );
 }
 
 /** Project rows into blocks. Only the tail of `activeRequest` is live. */
@@ -582,7 +594,15 @@ export function projectTranscript(
     if (atTail && window.kind === "historical" && window.trimmed) return;
     const owner = ownerOf(lastProse);
     if (active && (owner === active || (atTail && owner == null))) return;
-    blocks[lastProse] = { ...prose, turnEnd: true };
+    let replyText = prose.text;
+    for (let i = lastProse - 1; prose.row.entry_id && i >= 0; i--) {
+      const part = blocks[i];
+      if (part.kind === "user" || part.kind === "plan") break;
+      if (part.kind !== "prose") continue;
+      if (part.row.entry_id !== prose.row.entry_id) break;
+      replyText = `${part.text}\n\n${replyText}`;
+    }
+    blocks[lastProse] = { ...prose, turnEnd: true, replyText };
   };
   for (const [index, block] of blocks.entries()) {
     if (block.kind === "user") {
@@ -590,6 +610,10 @@ export function projectTranscript(
       promptRequest = block.row.request_id ?? null;
       lastProse = -1;
     } else if (block.kind === "prose") {
+      const previous = blocks[lastProse];
+      if (previous?.kind === "prose" && previous.row.entry_id && block.row.entry_id &&
+          previous.row.entry_id !== block.row.entry_id)
+        finishTurn(false);
       lastProse = index;
     } else if (block.kind === "plan") {
       // The plan answers its turn; text before it is the lead-in.
@@ -600,6 +624,7 @@ export function projectTranscript(
         block.kind === "semantic" ||
         block.kind === "child")
     ) {
+      if (isReplyReasoning(block, blocks[lastProse])) continue;
       // Work of the text's own request means the text was not its reply. A
       // later request's work (its prompt may be hidden) leaves that reply be.
       const owner = ownerOf(lastProse);

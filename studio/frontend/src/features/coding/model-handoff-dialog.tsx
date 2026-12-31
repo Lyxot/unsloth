@@ -58,9 +58,9 @@ export function ReplyMenu({ state }: { state: CodingRunState }) {
             aria-label="More reply actions"
             title="More"
             data-testid="coding-reply-menu"
-            className="mt-1 inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground pointer-coarse:size-11"
+            className="inline-flex size-8 items-center justify-center rounded-full text-chat-icon-fg transition-colors hover:bg-chat-icon-bg-hover hover:text-chat-icon-fg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground"
           >
-            <Ellipsis className="size-3.5" aria-hidden="true" />
+            <Ellipsis className="size-icon" aria-hidden="true" />
           </button>
         )}
       >

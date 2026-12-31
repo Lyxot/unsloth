@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
-import { copyToClipboard } from "@/lib/copy-to-clipboard";
+import { focusMessageOnTouch } from "@/components/assistant-ui/use-action-bar-focus-reveal";
+import { UserMessageTimestamp } from "@/components/assistant-ui/user-message-time";
 import { MarkdownPreview } from "@/components/markdown/markdown-preview";
 import {
-  Check,
   ChevronDown,
-  Copy,
   Image as ImageIcon,
   Info,
   Lock,
@@ -26,6 +25,7 @@ import { boundedContentKeyDown } from "./bounded-content";
 import { EntryContentStatus } from "./entry-content-status";
 import { duration } from "./format";
 import { GoalEventRow, GoalTag } from "./goal-event-row";
+import { CopyText, LatestResponseTiming, ReadReply } from "./message-actions";
 import { type NativePlan, samePlanContent } from "./plan-types";
 import { PlanCard, PlanRequestChip } from "./plan-card";
 import { replyProse as prose } from "./reply-prose";
@@ -47,6 +47,7 @@ import {
   type PendingUserMessage,
   type RunEnd,
   type TranscriptBlock,
+  isReplyReasoning,
   noticeText,
 } from "./transcript-model";
 
@@ -115,49 +116,39 @@ const Clipped = ({ row }: { row: CodingRow }) =>
     <p className="mt-1 text-xs text-muted-foreground">Content clipped</p>
   ) : null;
 
-function CopyText({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <button
-      type="button"
-      aria-label={copied ? "Copied reply" : "Copy reply"}
-      className="mt-1 inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      onClick={() =>
-        void copyToClipboard(text).then(setCopied)
-      }
-    >
-      {copied ? (
-        <Check className="size-3.5" aria-hidden="true" />
-      ) : (
-        <Copy className="size-3.5" aria-hidden="true" />
-      )}
-    </button>
-  );
-}
+const messageFocus = { tabIndex: -1, onClick: focusMessageOnTouch };
+const revealActions = [
+  "pointer-events-none opacity-0",
+  "group-hover/message:pointer-events-auto group-hover/message:opacity-100",
+  "group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100",
+  "has-[[data-speaking]]:pointer-events-auto has-[[data-speaking]]:opacity-100",
+  "has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100",
+].join(" ");
 
 function UserMessage({
   text,
   imageCount,
   readingKey,
   nativeEntry,
+  createdAt,
   clipped = false,
   chip,
+  actions,
 }: {
   text: string;
   imageCount: number;
   readingKey: string;
   nativeEntry?: string;
+  createdAt?: number;
   clipped?: boolean;
   chip?: React.ReactNode;
+  actions?: React.ReactNode;
 }) {
+  const hasFooter = !!actions || createdAt !== undefined;
   return (
     <div
-      className="flex justify-end pt-4 first:pt-0"
+      className="group/message flex flex-col items-end justify-end pt-4 first:pt-0"
+      {...(hasFooter ? messageFocus : null)}
       data-reading-key={readingKey}
       data-native-entry={nativeEntry}
     >
@@ -178,6 +169,12 @@ function UserMessage({
           <p className="mt-1 text-xs text-muted-foreground">Content clipped</p>
         )}
       </div>
+      {hasFooter && (
+        <div className={`mt-1 flex min-h-8 w-full min-w-0 flex-wrap items-center justify-end gap-y-1 ${revealActions}`}>
+          {createdAt !== undefined && <UserMessageTimestamp createdAt={createdAt} />}
+          {actions && <div className="flex shrink-0 gap-1">{actions}</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -187,14 +184,21 @@ const userTags = { plan: <PlanRequestChip />, goal: <GoalTag /> };
 function UserBlock({
   block,
 }: { block: Extract<TranscriptBlock, { kind: "user" }> }) {
+  const text = block.row.text ?? "";
+  const authored = !block.row.image_count || block.row.images_separate;
+  const createdAt = block.row.entry_id && block.row.at ? Date.parse(block.row.at) : Number.NaN;
   return (
     <UserMessage
-      text={block.row.text ?? ""}
+      text={text}
       imageCount={block.row.image_count ?? 0}
       readingKey={block.key}
       nativeEntry={block.row.id}
+      createdAt={Number.isFinite(createdAt) ? createdAt : undefined}
       clipped={block.row.clipped}
       chip={block.tag && userTags[block.tag]}
+      actions={block.row.entry_id && text.trim() && authored && (
+        <CopyText text={text} kind="prompt" />
+      )}
     />
   );
 }
@@ -212,14 +216,18 @@ export function PendingUserBlock({ message }: { message: PendingUserMessage }) {
 function ProseBlock({
   block,
   actions,
+  latest,
 }: {
   block: Extract<TranscriptBlock, { kind: "prose" }>;
   actions?: React.ReactNode;
+  latest: boolean;
 }) {
   const text = block.text;
+  const reply = block.replyText ?? text;
   return (
     <div
-      className="min-w-0"
+      className="group/message min-w-0"
+      {...(block.turnEnd ? messageFocus : null)}
       data-reading-key={block.key}
       data-native-entry={block.row.id}
       data-live={block.live || undefined}
@@ -235,8 +243,9 @@ function ProseBlock({
       )}
       <Clipped row={block.row} />
       {block.turnEnd && text.trim() && (
-        <div className="flex items-center gap-0.5">
-          <CopyText text={text} />
+        <div className={`mt-1.5 -ml-[var(--icon-btn-inset)] flex min-h-8 min-w-0 flex-wrap items-center gap-1 ${latest ? "" : revealActions}`}>
+          <CopyText text={reply} kind="reply" />
+          {block.row.entry_id && <ReadReply text={reply} />}
           {actions}
         </div>
       )}
@@ -593,16 +602,18 @@ const BlockView = memo(function BlockView({
   block,
   run,
   actions,
+  latest,
 }: {
   block: TranscriptBlock;
   run: CodingRun | null;
   actions?: React.ReactNode;
+  latest: boolean;
 }) {
   switch (block.kind) {
     case "user":
       return <UserBlock block={block} />;
     case "prose":
-      return <ProseBlock block={block} actions={actions} />;
+      return <ProseBlock block={block} actions={actions} latest={latest} />;
     case "answer":
       return <AnswerBlock block={block} />;
     case "semantic":
@@ -642,6 +653,7 @@ export function TranscriptBlocks({
   run,
   currentPlan,
   turnActions,
+  pendingPrompt = false,
   ending = null,
 }: {
   blocks: readonly TranscriptBlock[];
@@ -650,6 +662,7 @@ export function TranscriptBlocks({
   currentPlan?: NativePlan | null;
   /** Actions under the latest finished reply or plan only. */
   turnActions?: React.ReactNode;
+  pendingPrompt?: boolean;
   /** How the turns shown ended, for a notice a turn leaves when it ends early. */
   ending?: RunEnd;
 }) {
@@ -657,7 +670,11 @@ export function TranscriptBlocks({
   // block is that slot unless the native text differs (a revision not yet saved).
   let currentKey: string | undefined;
   let latestTurn: string | undefined;
+  let latestMessage: TranscriptBlock | undefined;
   for (const block of blocks) {
+    if (block.kind === "user" || block.kind === "prose" || block.kind === "plan" || block.kind === "answer") {
+      latestMessage = block;
+    }
     if (block.kind === "plan" && currentPlan && block.plan.id === currentPlan.id)
       currentKey =
         !block.superseded && samePlanContent(block.plan, currentPlan)
@@ -668,8 +685,22 @@ export function TranscriptBlocks({
   }
   useArrivalBaseline(blocks.length > 0);
   const tailPlan = currentPlan && !currentKey ? currentPlan : null;
-  const actionsAt = (key: string) =>
-    turnActions && key === latestTurn && !tailPlan ? turnActions : undefined;
+  const latestReply =
+    turnActions && !pendingPrompt && !tailPlan && !ending?.native?.active_request &&
+    latestMessage?.kind === "prose" && latestMessage.turnEnd ? latestMessage : null;
+  const last = blocks.at(-1);
+  const tail = isReplyReasoning(last, blocks.at(-2)) ? blocks.at(-2) : last;
+  const actionsAt = (key: string) => {
+    if (!turnActions || key !== latestTurn || tailPlan) return undefined;
+    if (pendingPrompt || tail?.kind !== "prose" || tail.key !== key || !tail.row.entry_id || !ending?.native)
+      return turnActions;
+    return (
+      <>
+        {turnActions}
+        <LatestResponseTiming native={ending.native} row={tail.row} />
+      </>
+    );
+  };
   return (
     <RunEnding.Provider value={ending}>
       {blocks.map((block) => currentPlan && block.key === currentKey ? (
@@ -687,6 +718,7 @@ export function TranscriptBlocks({
           key={block.key}
           block={block}
           run={run}
+          latest={block === latestReply}
           actions={actionsAt(block.key)}
         />
       ))}

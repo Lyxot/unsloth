@@ -268,7 +268,7 @@ pub(super) fn live(event: observed::Event, position: u64) -> api::ViewEvent {
 fn saved_user_image_count_comes_only_from_native_public_blocks() {
     let user = agent::Message::User(agent::UserMessage {
         content: agent::MessageContent::Blocks(vec![
-            agent::ContentBlock::DisplayText("inspect @org.first:review [Image #1]".into()),
+            agent::ContentBlock::DisplayText("inspect @org.first:review [Image: image/png]".into()),
             agent::ContentBlock::ModelContext("PRIVATE_SKILL_CONTEXT".into()),
             agent::ContentBlock::Image(presentation::ImageSource {
                 source_type: "base64".into(),
@@ -282,6 +282,11 @@ fn saved_user_image_count_comes_only_from_native_public_blocks() {
     });
     let rows = message("entry-user", Some("entry-user"), None, &user);
     assert_eq!(rows[0]["image_count"], 1);
+    assert_eq!(rows[0]["images_separate"], true);
+    assert_eq!(
+        rows[0]["text"],
+        "inspect @org.first:review [Image: image/png]"
+    );
     assert!(!rows[0].to_string().contains("PRIVATE_"));
     assert!(rows[0].get("skills").is_none());
     assert!(rows[0].get("skill_mentions").is_none());
@@ -862,6 +867,23 @@ fn saved_assistant_blocks_keep_chronology_and_tool_generation_with_only_the_comm
             .collect::<Vec<_>>(),
         vec!["assistant", "tool", "assistant"]
     );
+    assert!(rows[2].get("response_output_tokens").is_none());
+    let mut measured = item;
+    let api::DisplayItem::Message(agent::Message::Assistant(reply)) = &mut measured.item else {
+        unreachable!()
+    };
+    reply.usage = Some(agent::Usage {
+        input_tokens: 5,
+        output_tokens: 9,
+        reasoning_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        total_tokens: 14,
+        provider_usage: null(),
+    });
+    let measured = entry(&measured);
+    assert_eq!(measured[2]["response_output_tokens"], 9);
+    assert!(measured[1].get("response_output_tokens").is_none());
     assert_eq!(rows[0]["text"], "before");
     assert_eq!(rows[2]["text"], "after");
     assert_eq!(rows[1]["tool"]["invocation_id"], "invocation");

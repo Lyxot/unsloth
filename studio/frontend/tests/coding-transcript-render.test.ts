@@ -9,6 +9,7 @@ import * as jsxRuntime from "react/jsx-runtime";
 import * as answerFocus from "../src/features/coding/answer-focus.ts";
 import * as boundedContent from "../src/features/coding/bounded-content.ts";
 import * as childTypes from "../src/features/coding/child-types.ts";
+import type * as MessageActions from "../src/features/coding/message-actions.tsx";
 import * as replyProse from "../src/features/coding/reply-prose.ts";
 import type * as Transcript from "../src/features/coding/transcript.tsx";
 import type * as ToolReport from "../src/features/coding/tool-report.tsx";
@@ -35,6 +36,10 @@ const react = {
 const stubs: Record<string, unknown> = {
   react,
   "@/lib/copy-to-clipboard": { copyToClipboard: async () => true },
+  "@/components/assistant-ui/use-action-bar-focus-reveal": { focusMessageOnTouch: () => undefined },
+  "@/components/assistant-ui/user-message-time": {
+    UserMessageTimestamp: ({ createdAt }: { createdAt: number }) => React.createElement("time", null, createdAt),
+  },
   "react/jsx-runtime": jsxRuntime,
   "lucide-react": lucide,
   "@/components/markdown/markdown-preview": {
@@ -75,9 +80,29 @@ stubs["./format"] = format;
 stubs["./subagent"] = subagent;
 stubs["./workspace-model"] = workspaceModel;
 stubs["./ui"] = {
+  IconButton: ({ label }: { label: string }) => React.createElement("button", { "aria-label": label }),
   StatusIcon: ({ kind }: { kind: string }) =>
     React.createElement("i", { "data-icon": kind }),
 };
+const actions = loadWithStubs<typeof MessageActions>(
+  new URL("../src/features/coding/message-actions.tsx", import.meta.url),
+  {
+    ...stubs,
+    "@/components/assistant-ui/message-timing": {
+      TimingBadge: ({ badgeText }: { badgeText: string }) => badgeText,
+      TimingRow: "span",
+      formatTimingMs: String,
+    },
+    "@/features/chat/adapters/studio-speech-synthesis-adapter": {
+      StudioSpeechSynthesisAdapter: class { static isSupported() { return true; } },
+    },
+    "@/features/chat/voice/active-speech": { trackedSpeechAdapter: () => ({}) },
+    "@/features/settings/stores/voice-settings-store": { useVoiceSettingsStore: () => true },
+    "@/i18n": { useT: () => (key: string) => key },
+    sonner: { toast: { error: assert.fail } },
+  },
+);
+stubs["./message-actions"] = actions;
 stubs["./subagent-card"] = loadWithStubs(
   new URL("../src/features/coding/subagent-card.tsx", import.meta.url),
   stubs,
@@ -460,6 +485,97 @@ test("accepted input uses the user bubble without a loading banner or native ide
   assert.match(markup, /1 image/);
   assert.match(markup, /data-reading-key="pending-user:request"/);
   assert.doesNotMatch(markup, /data-native-entry|Message accepted|loading model/);
+});
+
+test("saved prompt actions exclude pending and empty rows and replies wait for the turn to end", () => {
+  const prompt = { kind: "user" as const, id: "u", entry_id: "u", text: "Question" };
+  const rows: CodingRow[] = [
+    { ...prompt, id: "provisional", entry_id: null },
+    { ...prompt, id: "image", entry_id: "image", text: "", image_count: 1, images_separate: true },
+    { ...prompt, id: "legacy", entry_id: "legacy", text: "Question\n[Image: image/png]", image_count: 1 },
+    { ...prompt, id: "clipped", entry_id: "clipped", clipped: true },
+    { ...prompt, text: "Question [Image: image/png]", image_count: 1, images_separate: true },
+    { kind: "assistant", id: "first", entry_id: "first", text: "Answer" },
+    { ...prompt, id: "next", entry_id: "next", request_id: "running" },
+    { kind: "assistant", id: "second", entry_id: "second", request_id: "running", text: "Partial" },
+  ];
+  const html = renderToStaticMarkup(
+    React.createElement(transcript.TranscriptBlocks, {
+      blocks: projectTranscript(rows, latestWindow("running")),
+      run: null,
+    }),
+  );
+  const names = [...html.matchAll(/aria-label="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(names, ["Copy prompt", "Copy prompt", "Copy reply", "messageActions.readAloud", "Copy prompt"]);
+});
+
+test("only the latest reply actions stay visible and invalid prompt times are omitted", () => {
+  const rows: CodingRow[] = ["u1", "a1", "u2", "a2"].map((id) => ({
+    id, entry_id: id, kind: id.startsWith("u") ? "user" : "assistant", text: id,
+    at: id === "u1" ? "invalid" : "2026-01-01T00:00:00Z",
+  }));
+  rows.push({ id: "notice", kind: "notice", text: "Connection restored" });
+  const render = (pendingPrompt: boolean) => renderToStaticMarkup(React.createElement(transcript.TranscriptBlocks, {
+    blocks: projectTranscript(rows, latestWindow()), run: null, turnActions: "More", pendingPrompt,
+  }));
+  const html = render(false);
+  assert.deepEqual(html.match(/<time>.*?<\/time>/g), [`<time>${Date.UTC(2026, 0, 1)}</time>`]);
+  const entries = html.split("data-native-entry=").slice(1, 5);
+  assert.ok(render(true).split("data-native-entry=")[4].includes("pointer-events-none opacity-0"));
+  assert.deepEqual(entries.map((s) => s.includes("pointer-events-none opacity-0")), [true, true, true, false]);
+  for (const mode of ["group-hover", "group-focus-within"]) {
+    assert.ok(entries.slice(0, 3).every((entry) => entry.includes(`${mode}/message:opacity-100`)));
+  }
+});
+
+test("multipart reply actions use all visible prose of the saved entry", () => {
+  const seen: string[] = [];
+  const capture = ({ text }: { text: string }) => { seen.push(text); return null; };
+  const view = loadWithStubs<typeof Transcript>(
+    new URL("../src/features/coding/transcript.tsx", import.meta.url),
+    { ...stubs, "./message-actions": { CopyText: capture, ReadReply: capture } },
+  );
+  const rows: CodingRow[] = [
+    { id: "other", kind: "assistant", entry_id: "other", text: "Earlier reply" },
+    { id: "a:0", kind: "assistant", entry_id: "a", text: "**First**" },
+    { id: "a:1", kind: "reasoning", entry_id: "a", text: "Private" },
+    { id: "a:2", kind: "assistant", entry_id: "a", text: "  Second" },
+    { id: "a:3", kind: "reasoning", entry_id: "a", text: "Trailing thought" },
+  ];
+  const prior = projectTranscript(rows.slice(2), latestWindow());
+  const blocks = projectTranscript(rows, latestWindow(), new Map(prior.map((b) => [b.key, b])));
+  renderToStaticMarkup(React.createElement(view.TranscriptBlocks, { blocks, run: null }));
+  assert.deepEqual(seen, ["Earlier reply", "Earlier reply", "**First**\n\n  Second", "**First**\n\n  Second"]);
+});
+
+test("latest response timing stays off older, stale, mismatched or unfinished replies", () => {
+  const row = { kind: "assistant" as const, id: "reply", entry_id: "reply", text: "Answer" };
+  const render = (options: { stale?: boolean; active?: string; status?: string; request?: string;
+      later?: boolean; ms?: number; tokens?: number; command?: boolean; thought?: string } = {}) => renderToStaticMarkup(
+    React.createElement(transcript.TranscriptBlocks, {
+      blocks: projectTranscript([
+        { ...row, request_id: options.request, response_output_tokens: options.tokens ?? 123 },
+        ...(options.thought ? [{ id: "r", kind: "reasoning" as const, entry_id: options.thought, text: "Thought" }] : []),
+        ...(options.command ? [{ ...row, id: "status", entry_id: "status", text: "Context compressed" }] : []),
+        ...(options.later ? [{ kind: "user" as const, id: "next", entry_id: "next", text: "Next" }] : []),
+      ], latestWindow()),
+      run: null,
+      turnActions: "More",
+      ending: { native: {
+        requests: [{ id: "old", status: "failed" }, { id: "last", status: options.status ?? "completed" }],
+        active_request: options.active ?? null,
+        usage: { stale: options.stale, last_response: { output_tokens: 123, duration_ms: options.ms ?? 2000 } },
+      } } as never,
+    }),
+  );
+  assert.match(render(), /61\.5 tok\/s/);
+  assert.match(render({ request: "last" }), /61\.5 tok\/s/);
+  assert.match(render({ thought: "reply" }), /61\.5 tok\/s/);
+  assert.doesNotMatch(render({ thought: "another" }), /Copy reply|tok\/s/);
+  assert.equal(render({ command: true }).match(/aria-label="Copy reply"/g)?.length, 2);
+  for (const options of [{ stale: true }, { request: "old" }, { active: "new" },
+    { later: true }, { command: true }, { tokens: 42 }, { status: "failed" }, { ms: 0 }, { ms: -1 }])
+    assert.doesNotMatch(render(options), /tok\/s/);
 });
 
 test("file reports distinguish a reported zero from an unknown count", () => {

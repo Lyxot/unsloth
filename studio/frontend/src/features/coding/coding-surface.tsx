@@ -658,6 +658,7 @@ export function CodingSurface({
                     <AnswerFocus.Provider value={answerFocus}>
                       <TranscriptBlocks
                         blocks={blocks}
+                        pendingPrompt={!!pendingUser}
                         currentPlan={state?.viewingEarlier ? null : state?.native?.plan}
                         run={run ?? null}
                         ending={state ?? null}

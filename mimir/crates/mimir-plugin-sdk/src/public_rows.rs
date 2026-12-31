@@ -204,13 +204,13 @@ pub fn tool_row(
     row
 }
 
-fn public_blocks(blocks: &[agent::ContentBlock]) -> String {
+fn public_blocks(blocks: &[agent::ContentBlock], image_labels: bool) -> String {
     let mut text = String::new();
     for block in blocks {
         match block {
             agent::ContentBlock::Text(value) => line(&mut text, &value.text),
             agent::ContentBlock::DisplayText(value) => line(&mut text, value),
-            agent::ContentBlock::Image(value) => line(
+            agent::ContentBlock::Image(value) if image_labels => line(
                 &mut text,
                 &format!(
                     "[Image: {}]",
@@ -222,12 +222,6 @@ fn public_blocks(blocks: &[agent::ContentBlock]) -> String {
     }
     text
 }
-fn message_text(content: &agent::MessageContent) -> String {
-    match content {
-        agent::MessageContent::Text(value) => value.clone(),
-        agent::MessageContent::Blocks(blocks) => public_blocks(blocks),
-    }
-}
 #[must_use]
 pub fn message(
     id: &str,
@@ -237,16 +231,22 @@ pub fn message(
 ) -> Vec<Value> {
     match message {
         agent::Message::User(value) => {
-            let mut row = row(id, "user", &message_text(&value.content), entry, request);
-            let image_count = match &value.content {
-                agent::MessageContent::Text(_) => 0,
-                agent::MessageContent::Blocks(blocks) => blocks
-                    .iter()
-                    .filter(|block| matches!(block, agent::ContentBlock::Image(_)))
-                    .count(),
+            let (text, image_count) = match &value.content {
+                agent::MessageContent::Text(text) => (text.clone(), 0),
+                agent::MessageContent::Blocks(blocks) => (
+                    public_blocks(blocks, false),
+                    blocks
+                        .iter()
+                        .filter(|block| matches!(block, agent::ContentBlock::Image(_)))
+                        .count(),
+                ),
             };
-            row["image_count"] = json!(image_count);
-            vec![row]
+            let mut prompt = row(id, "user", &text, entry, request);
+            prompt["image_count"] = json!(image_count);
+            if image_count > 0 {
+                prompt["images_separate"] = json!(true);
+            }
+            vec![prompt]
         }
         // The runner journals failed attempts as assistant messages containing local diagnostics.
         agent::Message::Assistant(value)
@@ -255,14 +255,16 @@ pub fn message(
             vec![row(id, "notice", "The request failed.", entry, request)]
         }
         agent::Message::Assistant(value) => {
-            let agent::MessageContent::Blocks(blocks) = &value.content else {
-                return vec![row(
-                    id,
-                    "assistant",
-                    &message_text(&value.content),
-                    entry,
-                    request,
-                )];
+            let reply = |key: &str, text: &str| {
+                let mut reply = row(key, "assistant", text, entry, request);
+                if let Some(usage) = &value.usage {
+                    reply["response_output_tokens"] = json!(usage.output_tokens);
+                }
+                reply
+            };
+            let blocks = match &value.content {
+                agent::MessageContent::Text(text) => return vec![reply(id, text)],
+                agent::MessageContent::Blocks(blocks) => blocks,
             };
             let mut rows = Vec::new();
             for (index, block) in blocks.iter().enumerate() {
@@ -294,11 +296,11 @@ pub fn message(
                         None
                     }
                 } else {
-                    let text = public_blocks(std::slice::from_ref(block));
+                    let text = public_blocks(std::slice::from_ref(block), true);
                     if text.is_empty() {
                         None
                     } else {
-                        Some(row(&block_id, "assistant", &text, entry, request))
+                        Some(reply(&block_id, &text))
                     }
                 };
                 if let Some(next) = next {
@@ -311,7 +313,7 @@ pub fn message(
             let public = if value.display_content.is_empty() {
                 match &value.content {
                     agent::ToolResultContent::Text(value) => value.clone(),
-                    agent::ToolResultContent::Blocks(blocks) => public_blocks(blocks),
+                    agent::ToolResultContent::Blocks(blocks) => public_blocks(blocks, true),
                 }
             } else {
                 output(&value.display_content, "")

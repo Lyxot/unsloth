@@ -530,6 +530,8 @@ test("Copy follows only text that ends its turn, not text that tool work followe
       .filter((block) => block.kind === "prose")
       .map((block) => block.kind === "prose" && block.turnEnd);
   assert.deepEqual(ends(worked), [false], "a turn stopped after tools has no finished reply");
+  const mixed = worked.slice(1).map((row) => ({ ...row, entry_id: "answer" }));
+  assert.deepEqual(ends(mixed), [false], "a tool and reasoning in the same entry still mean work");
   assert.deepEqual(
     ends([...worked, text("t2", "All flows pass.", "one")]),
     [false, true],

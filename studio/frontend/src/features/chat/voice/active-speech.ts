@@ -48,6 +48,23 @@ export function registerStopReadingButton(): () => void {
   };
 }
 
+export function observeStopReadingButton(button: HTMLButtonElement): () => void {
+  let unregister: (() => void) | null = registerStopReadingButton();
+  const observer = new IntersectionObserver((entries) => {
+    if (entries.at(-1)?.isIntersecting) {
+      unregister ??= registerStopReadingButton();
+    } else {
+      unregister?.();
+      unregister = null;
+    }
+  });
+  observer.observe(button);
+  return () => {
+    observer.disconnect();
+    unregister?.();
+  };
+}
+
 export function subscribeActiveSpeech(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

@@ -13,7 +13,7 @@ import type { FC, ReactNode } from "react";
 
 type Translate = ReturnType<typeof useT>;
 
-const formatTimingMs = (ms: number | undefined): string => {
+export const formatTimingMs = (ms: number | undefined): string => {
   if (ms === undefined) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;
   return `${(ms / 1000).toFixed(2)}s`;
@@ -59,6 +59,45 @@ const Row: FC<{ label: string; plain?: boolean; children: ReactNode }> = ({ labe
     <span className={plain ? undefined : "font-mono tabular-nums"}>{children}</span>
   </div>
 );
+
+export { Row as TimingRow };
+
+export const TimingBadge: FC<{
+  badgeText: string;
+  className?: string;
+  side: "top" | "right" | "bottom" | "left";
+  children: ReactNode;
+}> = ({ badgeText, className, side, children }) => {
+  const t = useT();
+  return (
+    // Hoverable, so the figures can be selected and copied from the card.
+    <Tooltip disableHoverableContent={false}>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-slot="message-timing-trigger"
+          aria-label={t("generationStats.timing.trigger")}
+          className={cn(
+            "flex items-center rounded-[10px] p-1 font-mono text-chat-icon-fg text-ui-13 tabular-nums transition-colors hover:bg-chat-icon-bg-hover hover:text-chat-icon-fg-hover",
+            className,
+          )}
+        >
+          {badgeText}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent
+        side={side}
+        sideOffset={8}
+        variant="rich"
+        className="[&_span>svg]:hidden!"
+      >
+        <div className="grid min-w-40 gap-1.5 text-xs">
+          {children}
+        </div>
+      </TooltipContent>
+    </Tooltip>
+  );
+};
 
 export const MessageTiming: FC<{
   className?: string;
@@ -118,28 +157,7 @@ export const MessageTiming: FC<{
     : formatTimingMs(timing.totalStreamTime);
 
   return (
-    // Hoverable, so the figures can be selected and copied from the card.
-    <Tooltip disableHoverableContent={false}>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          data-slot="message-timing-trigger"
-          aria-label={t("generationStats.timing.trigger")}
-          className={cn(
-            "flex items-center rounded-[10px] p-1 font-mono text-chat-icon-fg text-ui-13 tabular-nums transition-colors hover:bg-chat-icon-bg-hover hover:text-chat-icon-fg-hover",
-            className,
-          )}
-        >
-          {badgeText}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent
-        side={side}
-        sideOffset={8}
-        variant="rich"
-        className="[&_span>svg]:hidden!"
-      >
-        <div className="grid min-w-40 gap-1.5 text-xs">
+    <TimingBadge badgeText={badgeText} className={className} side={side}>
           {st ? (
             isDiffusion ? (
             <>
@@ -274,8 +292,6 @@ export const MessageTiming: FC<{
               )}
             </>
           )}
-        </div>
-      </TooltipContent>
-    </Tooltip>
+    </TimingBadge>
   );
 };

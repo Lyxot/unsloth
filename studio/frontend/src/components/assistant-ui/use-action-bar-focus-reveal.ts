@@ -162,7 +162,7 @@ export function useActionBarFocusReveal() {
   };
 }
 
-function focusMessageOnTouch(event: ReactMouseEvent<HTMLDivElement>) {
+export function focusMessageOnTouch(event: ReactMouseEvent<HTMLDivElement>) {
   if (event.defaultPrevented || !isTouchClick(event)) return;
   const target = event.target as Element;
   if (!event.currentTarget.contains(target)) return;

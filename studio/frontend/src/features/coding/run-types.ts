@@ -292,6 +292,8 @@ export interface CodingRow {
     questions?: NativeQuestion[] | null;
   };
   image_count?: number;
+  images_separate?: boolean;
+  response_output_tokens?: number;
   tool?: {
     invocation_id: string | null;
     call_id: string;

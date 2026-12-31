@@ -17,13 +17,14 @@ import { useAuiState } from "@assistant-ui/react";
 import type { FC } from "react";
 
 export const UserMessageTime: FC = () => {
+  const createdAt = useAuiState(({ message }) => messageTimestamp(message));
+  return createdAt === undefined ? null : <UserMessageTimestamp createdAt={createdAt} />;
+};
+
+export const UserMessageTimestamp: FC<{ createdAt: number }> = ({ createdAt }) => {
   const t = useT();
   const locale = useLocale();
   useTimeFormat();
-  const createdAt = useAuiState(({ message }) => messageTimestamp(message));
-  if (createdAt === undefined) {
-    return null;
-  }
   const date = new Date(createdAt);
   const fullDate = formatFullMessageDate(createdAt, locale);
   // A button for keyboard tooltip access; the spacer confines the tooltip to the time.
