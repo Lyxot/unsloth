@@ -74,8 +74,7 @@ export function ProjectOverlapDialog({
           </p>
           {disabled && (
             <output className="block">
-              Wait for the chat to connect before continuing. You can cancel
-              this message now.
+              Wait until the chat is ready, or cancel this prompt to return to the chat.
             </output>
           )}
         </div>

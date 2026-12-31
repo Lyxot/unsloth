@@ -121,6 +121,7 @@ export interface ReadingImage {
   bytes: number;
 }
 export interface InputDraft {
+  unsent?: CodingInput[];
   text: string;
   mentions: DraftMention[];
   images: DraftImage[];
@@ -265,6 +266,8 @@ function boundedImages(images: DraftImage[]) {
  * field. Image reads belong to the draft that started them: a draft taken over
  * by a created conversation brings them along, an abandoned one keeps them. */
 export function createInputDraft() {
+  let submitting = 0;
+  const receipts = new Set<(key: string) => void>();
   let state: InputDraft = {
     text: "",
     mentions: [],
@@ -279,6 +282,20 @@ export function createInputDraft() {
   };
   return {
     getSnapshot: () => state,
+    hasPendingSend: () => submitting > 0,
+    onSettled(listener: (key: string) => void) {
+      receipts.add(listener);
+      return () => receipts.delete(listener);
+    },
+    settle(key: string) {
+      for (const listener of receipts) listener(key);
+    },
+    trackSend(active: boolean) {
+      submitting += active ? 1 : -1;
+    },
+    retainUnsent(input: CodingInput) {
+      publish({ ...state, unsent: [...(state.unsent ?? []), input] });
+    },
     subscribe(listener: (insertedText?: string) => void) {
       listeners.add(listener);
       return () => {
@@ -433,6 +450,10 @@ export function createInputDraft() {
       publish({ ...state, text: "", mentions: [], images: [] });
     },
     restore(input: CodingInput) {
+      if (state.text || state.images.length || state.reading.length) {
+        if (!state.unsent?.includes(input)) this.retainUnsent(input);
+        return;
+      }
       const decoder = new TextDecoder();
       const bytes = new TextEncoder().encode(input.text);
       const offsets = (mention: { start: number; end: number }) => ({
@@ -443,6 +464,7 @@ export function createInputDraft() {
       publish({
         ...state,
         text: input.text,
+        unsent: state.unsent?.filter((item) => item !== input),
         mentions: [
           ...(input.skill_mentions ?? []).map(
             (mention): DraftMention => ({

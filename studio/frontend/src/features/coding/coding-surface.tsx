@@ -48,6 +48,7 @@ import {
   codingRunCompletion,
   codingRunLabel,
   codingSendBlockedReason,
+  submissionBlocked,
   createCodingRun,
 } from "./run-session";
 import type { CodingRuntimeStatus } from "./runtime-maintenance";
@@ -199,22 +200,14 @@ function StatusNotices({
           data-submission-key={state.uncertainSubmission.key}
           className={`${notice} flex flex-wrap items-center gap-2`}
         >
-          <p role="alert" title={state.error ?? undefined}>Delivery unconfirmed.</p>
+          <p role="alert" className="break-words">Delivery unconfirmed. {state.error}</p>
           <Button
             variant="ghost"
             size="sm"
             className="h-auto px-1 py-0 text-xs"
             data-testid="coding-retry-submission"
-            disabled={
-              state.connection !== "connected" ||
-              state.submitting ||
-              state.configuring ||
-              state.configurationUncertain ||
-              Boolean(
-                state.stopping || state.storageError || state.reconcilingAction,
-              )
-            }
-            onClick={() => void run?.retrySubmission()}
+            disabled={submissionBlocked(state)}
+            onClick={() => void run?.retrySubmission().catch(() => {})}
           >
             Retry
           </Button>
@@ -285,7 +278,7 @@ export function CodingSurface({
       conversationId,
       createCodingRunApi(conversationGeneration),
       undefined,
-      { onRuntimeLost, projectTerminal: Boolean(cwd), disabledProviders: () => useExternalProvidersStore.getState().disabledProviders },
+      { draft, onRuntimeLost, projectTerminal: Boolean(cwd), disabledProviders: () => useExternalProvidersStore.getState().disabledProviders },
     );
   });
   useEffect(() => {
@@ -561,21 +554,7 @@ export function CodingSurface({
     <AssistantRuntimeProvider runtime={runtime}>
       <ProjectOverlapDialog
         overlap={state?.overlapWarning?.overlap ?? null}
-        disabled={Boolean(
-          !state ||
-            state.connection !== "connected" ||
-            state.submitting ||
-            state.configuring ||
-            state.configurationUncertain ||
-            state.stopping ||
-            state.reconcilingAction ||
-            state.planControl ||
-            state.goalChanging ||
-            state.reconcilingGoal ||
-            state.commandBusy ||
-            state.uncertainCommand ||
-            state.storageError,
-        )}
+        disabled={!state || submissionBlocked(state)}
         onContinue={() => void run?.continueOverlap()}
         onCancel={() => run?.cancelOverlap()}
         onCloseFocus={() =>
@@ -690,14 +669,12 @@ export function CodingSurface({
                       className="flex flex-col gap-1 text-xs empty:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       data-testid="coding-event-status"
                     >
-                      {state.rejectedSubmission && (
-                        <CodingUnsentDraft
-                          input={state.rejectedSubmission}
-                          draft={draft}
-                          canEdit={canEdit}
-                          onRestore={() => run?.clearRejectedSubmission()}
-                        />
-                      )}
+                      <CodingUnsentDraft
+                        input={state.rejectedSubmission ?? undefined}
+                        draft={draft}
+                        canEdit={canEdit}
+                        onRestore={() => run?.clearRejectedSubmission()}
+                      />
                       <StatusNotices
                         state={state}
                         run={run}

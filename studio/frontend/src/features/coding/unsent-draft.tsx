@@ -5,14 +5,16 @@ import { useSyncExternalStore } from "react";
 import type { CodingInput, CodingInputDraft } from "./input";
 
 export function CodingUnsentDraft({
-  input, draft, canEdit, onRestore,
+  input: rejected, draft, canEdit, onRestore,
 }: {
-  input: CodingInput;
+  input?: CodingInput;
   draft: CodingInputDraft;
   canEdit: boolean;
   onRestore: () => void;
 }) {
   const current = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
+  const input = current.unsent?.[0] ?? rejected;
+  if (!input) return null;
   const occupied = Boolean(current.text || current.images.length || current.reading.length);
   return (
     <div className="ml-auto w-fit max-w-[85%] text-right" data-testid="coding-input-recovery">

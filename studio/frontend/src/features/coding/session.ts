@@ -169,8 +169,8 @@ export function createCodingSession(
   const drafts = new Map<string, CodingInputDraft>();
   const landingKey = (cwd: string | null) => `new:${cwd ?? ""}`;
   const hasInput = () => {
-    const { text, images, reading } = state.draft.getSnapshot();
-    return Boolean(text || images.length || reading.length);
+    const { text, images, reading, unsent } = state.draft.getSnapshot();
+    return Boolean(text || images.length || reading.length || unsent?.length || state.draft.hasPendingSend());
   };
   function switchDraft(next: string) {
     const currentKey = state.active ? `chat:${state.active.id}` : landingKey(state.project);

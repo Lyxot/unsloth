@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type * as Composer from "../src/features/coding/coding-composer.tsx";
 import * as commandTypes from "../src/features/coding/command-types.ts";
+import { CodingOverlapError } from "../src/features/coding/errors.ts";
 import * as codingInput from "../src/features/coding/input.ts";
 import {
   type CodingInputDraft,
@@ -26,7 +27,7 @@ import {
   type CodingRunState,
   createCodingRun,
 } from "../src/features/coding/run-session.ts";
-import type { RunApi } from "../src/features/coding/run-types.ts";
+import type { NativeState, RunApi } from "../src/features/coding/run-types.ts";
 import { createCodingSession } from "../src/features/coding/session.ts";
 import type { CodingApi } from "../src/features/coding/types.ts";
 import {
@@ -80,7 +81,10 @@ const native = (
 });
 
 async function harness(
-  options: { images?: PendingImageStore; keys?: string[] } = {},
+  options: {
+    images?: PendingImageStore; keys?: string[]; draft?: CodingInputDraft;
+    storage?: ReturnType<typeof memorySubmissionStorage>;
+  } = {},
 ) {
   const calls: { key: string; text: string; images?: unknown }[] = [];
   let deliver!: (value: unknown) => Promise<void>;
@@ -150,13 +154,14 @@ async function harness(
       );
     },
   };
-  const storage = memorySubmissionStorage();
+  const storage = options.storage ?? memorySubmissionStorage();
   const run = createCodingRun(
     "conversation",
     api,
     () => keys.shift() ?? "key-z",
     {
       storage: () => storage,
+      draft: options.draft,
       ...(options.images ? { imageStorage: () => options.images! } : {}),
     },
   );
@@ -178,11 +183,15 @@ async function harness(
     calls,
     storage,
     start,
-    state: (requests: Parameters<typeof native>[0]) =>
+    complete: (request_id: string) => deliver({
+      subscription: `view-${subscription}`, position: ++position,
+      event: { type: "completed", request_id, stop_reason: "cancelled" },
+    }),
+    state: (requests: Parameters<typeof native>[0], changes: Partial<NativeState> = {}) =>
       deliver({
         subscription: `view-${subscription}`,
         position: ++position,
-        event: { type: "state", state: native(requests) },
+        event: { type: "state", state: { ...native(requests), ...changes } },
       }),
     completed: (request_id: string, stop_reason: string, error: string | null) =>
       deliver({
@@ -377,7 +386,8 @@ test("acceptance confirmed by ordered native state never clears the newer draft 
 
 for (const delivery of [undefined, "queue"] as const)
   test(`a ${delivery ?? "sent"} image the loaded model cannot read is given back`, async () => {
-    const h = await harness({ images: memoryImageStorage() });
+    const draft = createInputDraft();
+    const h = await harness({ images: memoryImageStorage(), draft });
     const images = [{ mime_type: "image/png", data: btoa("image-a") }];
     assert.equal(await h.run.send("What is this?", { images }, delivery), true);
     assert.equal(h.run.getSnapshot().rejectedSubmission, null);
@@ -390,9 +400,11 @@ for (const delivery of [undefined, "queue"] as const)
     assert.equal(rejectedSubmission?.text, "What is this?");
     assert.deepEqual(rejectedSubmission?.images, images);
     assert.equal(error, "No image input.");
+    assert.deepEqual(draft.getSnapshot().unsent, [rejectedSubmission]);
     h.run.clearRejectedSubmission();
     await h.completed("r-key-a", "image_unsupported", "No image input.");
     assert.equal(h.run.getSnapshot().rejectedSubmission, null);
+    assert.deepEqual(draft.getSnapshot().unsent, [rejectedSubmission]);
     h.run.detach();
   });
 
@@ -665,6 +677,211 @@ test("a slow mode command preserves a new draft and its attached image", async (
   } finally {
     h.run.detach();
   }
+});
+
+test("switching chats during preflight keeps rejected input with the original chat", async () => {
+  const session = createCodingSession(sessionApi(async (cwd) => ({ id: "new", cwd })));
+  await session.openConversation("conversation");
+  const draft = session.getSnapshot().draft;
+  const h = await harness({ draft });
+  let release!: () => void;
+  h.api.checkOverlap = () => new Promise((resolve) => {
+    release = () => resolve({ cwd: "/saved", conversations: [] });
+  });
+  draft.addImages([image("photo")]);
+  const sending = runRuntime.submitCodingDraft(h.run, "look", draft);
+  await session.openConversation("other");
+  h.run.detach();
+  assert.notEqual(session.getSnapshot().draft, draft);
+  await session.openConversation("conversation");
+  const reopened = session.getSnapshot().draft;
+  reopened.syncText("new typing");
+  release();
+  await sending;
+  assert.deepEqual(h.calls, []);
+  assert.equal(reopened.getSnapshot().text, "new typing");
+  const input = reopened.getSnapshot().unsent?.[0];
+  assert.equal(input?.text, "look");
+  assert.equal(input.images?.[0].data, image("photo").data);
+  reopened.clear();
+  reopened.restore(input);
+  assert.equal(reopened.getSnapshot().unsent?.length, 0);
+  assert.equal(reopened.hasPendingSend(), false);
+});
+
+test("linked navigation during an overlap warning preserves the prompt and image", async () => {
+  const session = createCodingSession(sessionApi(async (cwd) => ({ id: "new", cwd })));
+  await session.openConversation("conversation");
+  const draft = session.getSnapshot().draft;
+  const h = await harness({ draft });
+  h.api.checkOverlap = async () => ({ cwd: "/saved", conversations: [{ id: "b" }] });
+  draft.addImages([image("photo")]);
+  await runRuntime.submitCodingDraft(h.run, "first", draft);
+  assert.equal(h.run.getSnapshot().overlapWarning?.text, "first");
+  await session.openConversation("b", { linked: true });
+  h.run.detach();
+  await session.openConversation("conversation", { linked: true });
+  const input = session.getSnapshot().draft.getSnapshot().unsent?.[0];
+  assert.equal(input?.text, "first");
+  assert.equal(input.images?.[0].data, image("photo").data);
+  assert.deepEqual(h.calls, []);
+});
+
+test("leaving an overlap warning never overwrites newer typing", () => {
+  const draft = createInputDraft();
+  draft.syncText("second");
+  draft.restore({ text: "first" });
+  assert.equal(draft.getSnapshot().text, "second");
+  draft.restore({ text: "third" });
+  draft.clear();
+  draft.restore(draft.getSnapshot().unsent![0]);
+  assert.equal(draft.getSnapshot().text, "first");
+  assert.deepEqual(draft.getSnapshot().unsent, [{ text: "third" }]);
+});
+
+test("a question arriving before overlap confirmation keeps the warning intact", async () => {
+  const h = await harness();
+  h.api.checkOverlap = async () => ({ cwd: "/project", conversations: [{ id: "other" }] });
+  await h.run.send("first");
+  await h.state([], { user_requests: [{
+    id: "r", source: { kind: "main" },
+    questions: [{ id: "q", prompt: "Proceed?", options: [], allow_multiple: false }],
+  }] });
+  assert.equal(await h.run.continueOverlap(), false);
+  assert.deepEqual(h.calls, []);
+  assert.equal(h.run.getSnapshot().overlapWarning?.text, "first");
+  h.run.detach();
+});
+
+test("interrupted work can continue only after model configuration settles", async () => {
+  const h = await harness();
+  await h.state([{ id: "r", status: "interrupted", submission_key: "prev" }]);
+  const state = h.run.getSnapshot();
+  assert.equal(runSession.codingCanContinue({ ...state, configuring: true }), false);
+  assert.equal(runSession.codingCanContinue(state), true);
+  h.run.detach();
+});
+
+test("Stop during image persistence keeps the undelivered follow-up", async () => {
+  const images = deferredImages();
+  const h = await harness({ images });
+  await h.state([{ id: "r", status: "running", submission_key: "prev" }], { active_request: "r" });
+  const sending = h.run.send("next", { images: [image("photo")] }, "queue");
+  await until(() => images.started);
+  await h.run.stop();
+  await h.complete("r");
+  assert.equal(h.run.getSnapshot().stopping, null);
+  images.release();
+  assert.equal(await sending, false);
+  assert.deepEqual(h.calls, []);
+  assert.equal(h.run.getSnapshot().rejectedSubmission?.text, "next");
+  assert.equal(h.storage.getItem(pendingSubmissionStorageKey("conversation")), null);
+  h.run.detach();
+});
+
+test("native acceptance releases Send and a late rejection cannot touch the next prompt", async () => {
+  const h = await harness();
+  const submit = h.api.submit;
+  let reject!: () => void;
+  h.api.submit = () => new Promise((_, fail) => {
+    reject = () => fail(Object.assign(new Error("late refusal"), { admissionRejected: true }));
+  });
+  const first = h.run.send("one");
+  await until(() => Boolean(reject));
+  await h.state([{ id: "r", status: "completed", submission_key: "key-a" }]);
+  assert.equal(h.run.getSnapshot().submitting, false);
+  h.api.submit = submit;
+  h.holdSubmissions();
+  const second = h.run.send("two");
+  await until(() => h.calls.length === 1);
+  reject();
+  assert.equal(await first, true);
+  assert.equal(h.run.getSnapshot().submitting, true);
+  assert.equal(h.run.getSnapshot().uncertainSubmission?.key, "key-b");
+  h.release();
+  assert.equal(await second, true);
+  h.run.detach();
+});
+
+test("a late overlap refusal clears the reopened chat's pending key and keeps the input", async () => {
+  const draft = createInputDraft();
+  const h = await harness({ draft });
+  let refuse!: () => void;
+  h.api.submit = () => new Promise((_, reject) => {
+    refuse = () => reject(new CodingOverlapError({ cwd: "/project", conversations: [{ id: "b" }] }));
+  });
+  const sending = h.run.send("check");
+  await until(() => Boolean(refuse));
+  h.run.detach();
+  const reopened = await harness({ draft, storage: h.storage });
+  assert.equal(reopened.run.getSnapshot().uncertainSubmission?.key, "key-a");
+  assert.equal(await reopened.run.retrySubmission(), false);
+  assert.deepEqual(reopened.calls, []);
+  assert.match(reopened.run.getSnapshot().error ?? "", /still in progress/);
+  refuse();
+  assert.equal(await sending, false);
+  assert.equal(reopened.run.getSnapshot().uncertainSubmission, null);
+  assert.equal(reopened.run.getSnapshot().error, null);
+  assert.equal(draft.getSnapshot().unsent?.[0].text, "check");
+  reopened.run.detach();
+});
+
+test("retrying a saved image cannot send across a chat switch or completed Stop", async () => {
+  for (const change of ["switch", "stop"]) {
+    const images = memoryImageStorage();
+    const h = await harness({ images });
+    h.api.submit = async () => { throw new Error("Lost reply"); };
+    await h.run.send("original", { images: [image("photo")] });
+    h.run.detach();
+    const reopened = await harness({ images, storage: h.storage });
+    await reopened.state([{ id: "r", status: "running", submission_key: "other" }], { active_request: "r" });
+    const read = images.get;
+    let release!: () => void;
+    images.get = async (name) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return read(name);
+    };
+    const retry = reopened.run.retrySubmission();
+    if (change === "switch") reopened.run.detach();
+    else {
+      await reopened.run.stop();
+      await reopened.complete("r");
+    }
+    release();
+    assert.equal(await retry, false);
+    assert.deepEqual(reopened.calls, []);
+    assert.equal(reopened.run.getSnapshot().uncertainSubmission?.key, "key-a");
+    reopened.run.detach();
+  }
+});
+
+test("retry storage failure never marks uncertain images as unsent", async () => {
+  const draft = createInputDraft();
+  const images = memoryImageStorage();
+  const h = await harness({ draft, images });
+  h.api.submit = async () => { throw new Error("Lost reply"); };
+  await h.run.send("one", { images: [image("photo")] });
+  images.put = async () => { throw new Error("quota"); };
+  assert.equal(await h.run.retrySubmission(), false);
+  assert.equal(h.run.getSnapshot().uncertainSubmission?.key, "key-a");
+  assert.equal(draft.getSnapshot().unsent, undefined);
+  h.run.detach();
+});
+
+test("another tab's pending message leaves a new submission editable", async () => {
+  const h = await harness();
+  const key = pendingSubmissionStorageKey("conversation");
+  await pendingSubmission.pendingSubmissionStore("conversation", () => h.storage)
+    .save({ key: "other", text: "first" });
+  const first = h.storage.getItem(key);
+  assert.equal(await h.run.send("second"), false);
+  assert.deepEqual(h.calls, []);
+  assert.equal(h.storage.getItem(key), first);
+  assert.equal(h.run.getSnapshot().storageError, null);
+  assert.equal(h.run.getSnapshot().rejectedSubmission?.text, "second");
+  h.storage.removeItem(key);
+  assert.equal(await h.run.send("second"), true);
+  h.run.detach();
 });
 
 test("a send consumes its rich input at once; rejection keeps that exact input restorable", async () => {

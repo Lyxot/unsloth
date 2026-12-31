@@ -644,6 +644,7 @@ for (const ownerGeneration of [1, 2, 100]) {
         codingRunCompletion,
         codingRunLabel,
         codingSendBlockedReason,
+        submissionBlocked: runSession.submissionBlocked,
       },
       "./transcript": {
         AnswerFocus: { Provider: "answer-focus-provider" },
