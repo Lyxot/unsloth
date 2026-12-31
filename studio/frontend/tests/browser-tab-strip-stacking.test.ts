@@ -16,7 +16,7 @@ test("no query container wraps the browser tab strip, so it stays above the macO
   assert.match(panel, /className="browser-chrome relative z-40 flex /);
   assert.match(
     panel.slice(strip),
-    /^<TabStrip [^\n]*\n(?:[^\n]*\n){0,3}\s*<div className="browser-panel-body @container\/browser /,
+    /^<TabStrip [^\n]*\n(?:[^\n]*\n){0,3}\s*<div className=(?:\{cn\(\s*)?"browser-panel-body @container\/browser /,
   );
 });
 
