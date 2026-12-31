@@ -2592,14 +2592,19 @@ impl CheckpointFacts {
             ),
             None => (tasks.as_slice(), None),
         };
-        let budget = self.budget(TASK_SECTION_CHARS);
-        let current = if current_task_last {
-            push_task_section(&mut output, older, None, budget, self.request_room());
-            newest
+        let (previous, current) = if current_task_last {
+            (None, newest)
         } else {
-            push_task_section(&mut output, older, newest, budget, self.request_room());
-            None
+            (newest, None)
         };
+        push_task_section(
+            &mut output,
+            older,
+            previous,
+            self.budget(TASK_SECTION_CHARS),
+            self.request_room(),
+            trigger,
+        );
         push_json_section(
             &mut output,
             "COMMANDS AND RESULTS",
@@ -2814,6 +2819,33 @@ fn answers(task: &mut TaskFact) -> impl Iterator<Item = &mut Option<String>> {
         .chain(std::iter::once(&mut task.outcome))
 }
 
+fn without_answers(mut task: TaskFact) -> TaskFact {
+    answers(&mut task).for_each(|answer| *answer = None);
+    task
+}
+
+// Reserve a contiguous history only when every request and its corrections fit together.
+fn reserve_earlier_requests(
+    older: &[TaskFact],
+    newest_chars: usize,
+    mut room: usize,
+) -> Vec<(usize, String)> {
+    let mut reserved = Vec::new();
+    for task in older {
+        let mut short = without_answers(task.clone());
+        short.request = bounded(&task.request, SHORT_REQUEST_CHARS);
+        let line = serde_json::to_string(&short).unwrap_or_default();
+        let record_chars = line.chars().count();
+        let row_chars = record_chars + 1;
+        if record_chars > TASK_RECORD_CHARS || newest_chars.saturating_add(row_chars) > room {
+            return Vec::new();
+        }
+        reserved.push((room, line));
+        room -= row_chars;
+    }
+    reserved
+}
+
 /// The newest task's record is never evicted. Records past the budget keep the start of their answers, then only their requests, up to `request_room`.
 fn push_task_section(
     output: &mut String,
@@ -2821,26 +2853,30 @@ fn push_task_section(
     newest: Option<String>,
     max_chars: usize,
     request_room: usize,
+    trigger: SessionCompactionTrigger,
 ) {
     let line_chars = |line: &String| line.chars().count().saturating_add(1);
     let mut used = newest.as_ref().map_or(0, line_chars);
+    let mut reserved = if trigger == SessionCompactionTrigger::Automatic {
+        reserve_earlier_requests(older, used, request_room)
+    } else {
+        Vec::new()
+    };
     let mut lines = Vec::new();
     let line = |task: &TaskFact| serde_json::to_string(task).unwrap_or_default();
-    let without_answers = |mut task: TaskFact| {
-        answers(&mut task).for_each(|answer| *answer = None);
-        task
-    };
     let mut older_requests = older
         .iter()
         .map(|task| line_chars(&line(&without_answers(bounded_task_record(task, false)))))
         .sum::<usize>();
-    for task in older.iter().rev() {
-        let mut task = bounded_task_record(task, false);
+    for original in older.iter().rev() {
+        let reservation = reserved.pop();
+        let room = reservation.as_ref().map_or(request_room, |(room, _)| *room);
+        let mut task = bounded_task_record(original, false);
         let mut record = line(&task);
         let bare = without_answers(task.clone());
         let bare_record = line(&bare);
         older_requests = older_requests.saturating_sub(line_chars(&bare_record));
-        if used.saturating_add(line_chars(&record)) > max_chars {
+        if used.saturating_add(line_chars(&record)) > max_chars.min(room) {
             for answer in answers(&mut task) {
                 *answer = answer.take().map(|text| {
                     let marker = TRUNCATION_MARKER.chars().count();
@@ -2849,15 +2885,25 @@ fn push_task_section(
             }
             record = line(&task);
             // An answer never takes the room of an older request.
-            if used
-                .saturating_add(line_chars(&record))
-                .saturating_add(older_requests)
-                > request_room
-            {
+            let with_reply = used.saturating_add(line_chars(&record));
+            if with_reply > room || with_reply.saturating_add(older_requests) > request_room {
                 (task, record) = (bare, bare_record);
             }
         }
-        if used.saturating_add(line_chars(&record)) > request_room {
+        if let Some((_, short)) = reservation {
+            if task
+                .follow_ups
+                .iter()
+                .map(|update| &update.prompt)
+                .ne(original.follow_ups.iter().map(|update| &update.prompt))
+            {
+                record = line(&without_answers(original.clone()));
+            }
+            let row_chars = line_chars(&record);
+            if row_chars > TASK_RECORD_CHARS + 1 || used.saturating_add(row_chars) > room {
+                record = short;
+            }
+        } else if used.saturating_add(line_chars(&record)) > request_room {
             task.follow_ups.clear();
             task.request = bounded(&task.request, SHORT_REQUEST_CHARS);
             record = line(&task);
@@ -5946,6 +5992,118 @@ mod tests {
                 "{window}"
             );
         }
+    }
+
+    #[test]
+    fn automatic_checkpoints_keep_earlier_requests_and_their_corrections() {
+        let mut facts = CheckpointFacts {
+            budget_divisor: checkpoint_budget_divisor(12_288),
+            ..Default::default()
+        };
+        facts.ingest_user("Ship on Monday.");
+        let correction = "Use Tuesday instead.\nKeep the \"β\" build.";
+        for index in 1..=18 {
+            facts.ingest_user(&format!("Batch {index} {}", "x".repeat(3_100)));
+            facts.ingest_assistant("Recorded.");
+            if index == 1 {
+                facts.ingest_user(&format!("<issue_update>{correction}</issue_update>"));
+                facts.ingest_assistant("Updated.");
+            }
+            if index == 10 || index == 18 {
+                let text = facts.render(SessionCompactionTrigger::Automatic);
+                let recovered = CheckpointFacts::recover(&text);
+                assert_eq!(recovered.tasks.len(), index + 1);
+                assert_eq!(recovered.tasks[0].request, "Ship on Monday.");
+                assert_eq!(recovered.tasks[1].follow_ups.len(), 1);
+                assert_eq!(recovered.tasks[1].follow_ups[0].prompt, correction);
+                assert_eq!(recovered.tasks.last(), facts.tasks.last());
+                let chars: usize = recovered
+                    .tasks
+                    .iter()
+                    .map(|t| task_record_chars(t) + 1)
+                    .sum();
+                assert!(chars <= facts.request_room());
+                facts.tasks = recovered.tasks;
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_reply_yields_to_corrections_before_the_request_is_shortened() {
+        let mut facts = CheckpointFacts::default();
+        let request = "Review the draft. ".repeat(165);
+        facts.ingest_user(&request);
+        facts.ingest_user("<issue_update>Keep the appendix.</issue_update>");
+        facts.ingest_assistant(&"The appendix is intact. ".repeat(70));
+        facts.ingest_user("<issue_update>Omit the preface.</issue_update>");
+        facts.ingest_user("Next review.");
+
+        let recovered =
+            CheckpointFacts::recover(&facts.render(SessionCompactionTrigger::Automatic));
+        let earlier = &recovered.tasks[0];
+        assert_eq!(earlier.request, request.trim());
+        assert_eq!(earlier.follow_ups.len(), 2);
+        assert_eq!(earlier.follow_ups[0].prompt, "Keep the appendix.");
+        assert_eq!(earlier.follow_ups[1].prompt, "Omit the preface.");
+    }
+
+    #[test]
+    fn automatic_checkpoints_bound_restored_corrections_before_keeping_later_replies() {
+        let mut facts = CheckpointFacts::default();
+        facts.ingest_user(&"r".repeat(700));
+        for text in ["a", "b"] {
+            facts.ingest_user(&format!(
+                "<issue_update>{}</issue_update>",
+                text.repeat(1800)
+            ));
+        }
+        let later = "x".repeat(2200);
+        facts.ingest_user(&later);
+        facts.ingest_assistant(&"y".repeat(1000));
+        facts.ingest_user("Proceed.");
+
+        for window in [FULL_CHECKPOINT_WINDOW, 8_192] {
+            facts.budget_divisor = checkpoint_budget_divisor(window);
+            let kept = CheckpointFacts::recover(&facts.render(SessionCompactionTrigger::Automatic));
+            assert_eq!(kept.tasks[0].follow_ups, facts.tasks[0].follow_ups);
+            assert!(task_record_chars(&kept.tasks[0]) <= TASK_RECORD_CHARS);
+            assert_eq!(kept.tasks[1].request, later);
+            assert_eq!(
+                kept.tasks[1].outcome.is_some(),
+                window == FULL_CHECKPOINT_WINDOW
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_request_reservations_include_escaping_and_newlines() {
+        let mut tasks = [task(0), task(1), task(2)];
+        tasks[0].request = "β\"\n\\".repeat(12);
+        let mut minimum = tasks.clone();
+        for task in &mut minimum[..2] {
+            task.outcome = None;
+            task.follow_ups[0].response = None;
+        }
+        let room = minimum
+            .iter()
+            .map(|t| task_record_chars(t) + 1)
+            .sum::<usize>();
+        let render = |limit, trigger| {
+            let mut output = String::new();
+            push_task_section(
+                &mut output,
+                &tasks[..2],
+                Some(serde_json::to_string(&tasks[2]).unwrap()),
+                limit,
+                limit,
+                trigger,
+            );
+            CheckpointFacts::recover(&output).tasks
+        };
+        let automatic = SessionCompactionTrigger::Automatic;
+        assert_eq!(render(room, automatic), minimum);
+        assert_eq!(render(room - 1, automatic), tasks[1..]);
+        assert_eq!(render(room, SessionCompactionTrigger::Manual), tasks[1..]);
     }
 
     #[test]
