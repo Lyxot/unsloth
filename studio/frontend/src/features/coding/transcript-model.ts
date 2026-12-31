@@ -14,7 +14,7 @@ import type {
   NativeGoalEvent,
   ToolOutcome,
 } from "./run-types.ts";
-import { pendingImageCount } from "./pending-submission.ts";
+import { hasPromptActivity, pendingImageCount } from "./pending-submission.ts";
 
 /** The native window the rows belong to. Only the latest window has a live
  * tail; a frozen historical reading window never infers liveness. A trimmed
@@ -58,7 +58,7 @@ export function pendingUserMessage(
   const requestId = pending
     ? state.native?.requests.find((request) => request.submission_key === pending.key)?.id
     : accepted?.requestId;
-  if (requestId && state.rows.some((row) => row.kind === "user" && row.request_id === requestId))
+  if (requestId && hasPromptActivity(state.rows, requestId))
     return null;
   return {
     key: `pending-user:${input.key}`,

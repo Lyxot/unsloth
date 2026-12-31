@@ -33,6 +33,7 @@ import {
   PendingImageStorageError,
   type PendingSubmission,
   type SubmissionStorage,
+  hasPromptActivity,
   imageManifest,
   pendingInput,
   pendingSubmissionStore,
@@ -427,9 +428,7 @@ export function createCodingRun(
       (item) => item.id === accepted.requestId,
     );
     if (
-      state.rows.some(
-        (row) => row.kind === "user" && row.request_id === accepted.requestId,
-      ) ||
+      hasPromptActivity(state.rows, accepted.requestId) ||
       state.completion?.request_id === accepted.requestId ||
       (request &&
         ["completed", "cancelled", "failed", "interrupted"].includes(

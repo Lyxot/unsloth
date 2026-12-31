@@ -3469,6 +3469,23 @@ test("a saved result keeps its saved call's command argument", async () => {
   h.run.detach();
 });
 
+test("a resumed response retires the pending copy of an untagged saved prompt", async () => {
+  const h = harness();
+  await h.start();
+  await h.run.send("Run it again");
+  h.setRows([{ id: "saved", kind: "user", request_id: null, text: "Run it again" }]);
+  await h.start(native("request"));
+  const reply = (request_id: string) => h.event({
+    type: "text_delta", row: { id: request_id, kind: "assistant", request_id, entry_id: null }, offset: 0, delta: "Done",
+  });
+  await reply("earlier");
+  assert.equal(h.run.getSnapshot().acceptedSubmission?.requestId, "request");
+  await reply("request");
+  assert.equal(h.run.getSnapshot().acceptedSubmission, null);
+  assert.equal(h.run.getSnapshot().rows.filter((row) => row.kind === "user").length, 1);
+  h.run.detach();
+});
+
 test("accepted input remains visible while loading without inventing a transcript row", async () => {
   const h = harness();
   await h.start();
