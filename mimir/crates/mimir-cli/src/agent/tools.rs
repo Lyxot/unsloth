@@ -116,6 +116,7 @@ pub(crate) fn tool_view_for_agent(
                     ))
                 && (model_supports_images || name != mimir_tools::tool_names::VIEW_IMAGE)
                 && (mcp_enabled || name != crate::mcp::TOOL_NAME)
+                && (root || !matches!(name, "read_memory" | "update_memory"))
                 && (web_tools
                     || !matches!(
                         name,

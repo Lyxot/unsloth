@@ -742,6 +742,16 @@ impl SessionHost {
             mcp.clone(),
             request.frontend == SessionFrontend::Headless && !request.interactive,
         );
+        if request.frontend == SessionFrontend::Headless
+            && let Some(studio) = runtime.studio()
+        {
+            studio_local::memory::install(
+                studio,
+                &request.session_config.id,
+                &session_tools.catalog,
+                &request.tool_extensions,
+            )?;
+        }
 
         let plan_store = PlanStore::for_cwd(&request.session_config.cwd);
         let event_persistence =

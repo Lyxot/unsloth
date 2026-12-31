@@ -64,6 +64,88 @@ async def test_browser_and_other_incarnation_cannot_control_protections(coding_a
     assert not serving.operations
 
 
+@pytest.mark.asyncio
+async def test_native_memory_shares_chat_facts_and_respects_conversation_preferences(
+    coding_app, monkeypatch
+):
+    from core import chat_memory
+    from storage import studio_db
+
+    app, owner = coding_app
+    key, _ = storage.create_api_key("unsloth", "mimir coding current", internal = True)
+    serving = CodingLocalServing("current", key, "unsloth")
+    app.state.coding_runtime = SimpleNamespace(local_serving = serving)
+    native = {"Authorization": "Bearer " + key}
+    path = "/api/coding/conversations/first/memory"
+    async with httpx.AsyncClient(
+        transport = httpx.ASGITransport(app = app), base_url = "http://test"
+    ) as client:
+
+        async def call(
+            action = "context",
+            conversation_id = "first",
+            **params,
+        ):
+            response = await client.post(
+                "/api/coding/memory/action",
+                headers = native,
+                json = dict(
+                    incarnation = "current", conversation_id = conversation_id, action = action, **params
+                ),
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        async def edit(value, revision):
+            return await call(
+                "update", arguments = {"key": "editor", "value": value}, revision = revision
+            )
+
+        studio_db.upsert_app_settings({"learned_memory_enabled": True}, read_back = False)
+        languages = "French " * 140 + "and English"
+        initial = chat_memory.update(None, "language", languages, 0)
+        long_fact = await call("read", arguments = {"lookup": "language"}, context_length = 4096)
+        assert languages in long_fact["text"]
+        too_large = await call("read", arguments = {"lookup": "language"}, context_length = 1024)
+        assert too_large["error"] and languages not in too_large["text"]
+        saved = await edit("Vim", initial)
+        assert not saved["error"] and saved["revision"] > initial
+        assert (await call("read", arguments = {"lookup": "editor"}, revision = initial))["error"]
+        keys = (await call("read", arguments = {"lookup": "i"}))["text"]
+        assert "language" in keys and "editor" in keys and "French" not in keys
+        assert (await edit("stale", initial))["error"]
+        assert "Vim" in (await call())["text"]
+        edited = await edit("Emacs", saved["revision"])
+        assert chat_memory.read()["entries"]["editor"]["value"] == "Emacs"
+        found = (await call("read", arguments = {"lookup": "macs"}))["text"]
+        assert "Emacs" in found and "French" not in found
+        assert (await client.put(path, headers = owner, json = {"thread_enabled": False})).is_success
+        assert not (await client.get(path, headers = owner)).json()["thread_enabled"]
+        assert not (await call())["enabled"]
+        assert (await edit(None, edited["revision"]))["error"]
+        assert "Emacs" in (await call("read", "second"))["text"]
+        await client.put(path, headers = owner, json = {"thread_enabled": True})
+        assert not (await edit(None, edited["revision"]))["error"]
+        assert "editor" not in chat_memory.read()["entries"]
+        probe = dict(incarnation = "retired", conversation_id = "first", action = "read")
+        assert (
+            await client.post("/api/coding/memory/action", headers = native, json = probe)
+        ).status_code == 403
+        monkeypatch.setattr("state.tool_policy.get_tool_policy", lambda: False)
+        assert not (await call())["enabled"]
+        monkeypatch.setattr("state.tool_policy.get_tool_policy", lambda: True)
+        monkeypatch.setattr("utils.host_policy.tunnel_connector_active", lambda: True)
+        monkeypatch.setattr(
+            "utils.remote_access_settings.remote_access_allows_tools", lambda: False
+        )
+        assert not (await call())["enabled"]
+        assert not (await client.get(path, headers = owner)).json()["available"]
+        monkeypatch.setattr("utils.remote_access_settings.remote_access_allows_tools", lambda: True)
+        assert (await call())["enabled"]
+        studio_db.upsert_app_settings({"learned_memory_enabled": False}, read_back = False)
+        assert not (await call("read"))["enabled"]
+
+
 async def _empty_catalog(subject):
     return dict(id = "studio-local", name = "Studio local", models = [])
 

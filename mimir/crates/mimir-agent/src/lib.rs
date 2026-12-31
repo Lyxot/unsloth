@@ -479,6 +479,11 @@ impl Drop for ToolExecutionRuntime {
     }
 }
 
+/// Return true when a prepared root request has lost access to ephemeral host data.
+pub struct RequestContextCheck(
+    pub Box<dyn Fn() -> futures::future::BoxFuture<'static, bool> + Send + Sync>,
+);
+
 struct RuntimeSettings {
     tools: Arc<ToolExecutionRuntime>,
 

@@ -3,6 +3,7 @@
 // Modified for Studio on 2026-12-23. The copyright above covers Unsloth's contributions only.
 
 mod bootstrap;
+pub(crate) mod memory;
 pub(crate) use bootstrap::Bootstrap;
 use mimir_provider::{
     CompletionRequest, CompletionStream,
@@ -278,10 +279,7 @@ impl StudioLocal {
         let response = self
             .0
             .client
-            .post(format!(
-                "{}/api/coding/local-models/{endpoint}",
-                self.0.origin
-            ))
+            .post(format!("{}/api/coding/{endpoint}", self.0.origin))
             .bearer_auth(&self.0.key)
             .json(&body)
             .send()
@@ -296,7 +294,7 @@ impl StudioLocal {
         json!({"incarnation": self.0.incarnation, "operation_id": operation.operation_id})
     }
     async fn inspect(&self, operation: &Protection) -> Result<Inspected, String> {
-        self.post("inspect", self.operation_body(operation))
+        self.post("local-models/inspect", self.operation_body(operation))
             .await
             .map_err(|error| error.message)?
             .json()
@@ -335,7 +333,7 @@ impl StudioLocal {
             }
             operations.insert(conversation.into(), operation.clone());
         }
-        let result = self.post("acquire", json!({"incarnation": self.0.incarnation, "operation_id": operation.operation_id, "conversation_id": conversation, "request_id": request, "model_id": model, "api_model": api_model})).await;
+        let result = self.post("local-models/acquire", json!({"incarnation": self.0.incarnation, "operation_id": operation.operation_id, "conversation_id": conversation, "request_id": request, "model_id": model, "api_model": api_model})).await;
         let refused = match result {
             Ok(response) => match response.json::<Acquired>().await {
                 Ok(acquired)
@@ -446,7 +444,10 @@ impl StudioLocal {
         self.close_inference_admission(conversation);
         self.settle_inferences(&operation).await?;
         // Studio release tombstones unknown UUIDs, fencing a delayed acquire; always use this retained operation.
-        match self.post("release", self.operation_body(&operation)).await {
+        match self
+            .post("local-models/release", self.operation_body(&operation))
+            .await
+        {
             Ok(_) => {}
             Err(_) => {
                 if self.inspect(&operation).await?.state != "released" {

@@ -59,6 +59,9 @@ def _check_denied(
             "model_id": "local-model",
             "api_model": "wire",
         },
+        "/memory/action": dict(
+            incarnation = "process", conversation_id = CONVERSATION_ID, action = "context"
+        ),
         "/local-models/inspect": lease,
         "/local-models/release": lease,
     }
@@ -75,7 +78,9 @@ def _check_denied(
         if case.module not in ("routes.coding", "routes.coding_connections"):
             continue
         provider = case.module == "routes.coding_connections"
-        callback = provider or case.path.startswith("/local-models/")
+        callback = (
+            provider or case.path.startswith("/local-models/") or case.path == "/memory/action"
+        )
         if callbacks_only and not callback:
             continue
         prefix = "/api/coding/connections" if provider else "/api/coding"

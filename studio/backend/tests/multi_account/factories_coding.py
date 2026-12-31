@@ -135,6 +135,10 @@ class NativeCodingBoundary:
 
 
 FACTORIES = {
+    "routes.coding:GET:/conversations/{conversation_id}/memory": _conversation(),
+    "routes.coding:PUT:/conversations/{conversation_id}/memory": _conversation(
+        {"thread_enabled": False},
+    ),
     "routes.coding_connections:POST:/{connection_id}/v1/chat/completions": Factory(
         "coding-conversation",
         {"model": "my-model", "messages": [], "stream": True},
@@ -176,6 +180,8 @@ FACTORIES = {
 # The route table stays explicit: adding a new coding endpoint must still fail
 # the matrix completeness assertion until its authenticated actor cases exist.
 NATIVE_OPERATIONS = {
+    "routes.coding:GET:/conversations/{conversation_id}/memory": (),
+    "routes.coding:PUT:/conversations/{conversation_id}/memory": (),
     "routes.coding:PATCH:/conversations/{conversation_id}/meta": (),
     "routes.coding:POST:/conversations/{conversation_id}/open": "open",
     "routes.coding:GET:/conversations/{conversation_id}/events": "view",

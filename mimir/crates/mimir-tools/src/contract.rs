@@ -173,6 +173,11 @@ pub trait Tool: Send + Sync + std::any::Any {
         true
     }
 
+    /// Data for the current model request only, outside persisted history.
+    fn request_context(&self) -> Option<String> {
+        None
+    }
+
     /// Why the provider is down, not that the tool is unsupported or hidden; calls then fail as `Unavailable`.
     fn outage(&self) -> Option<String> {
         None

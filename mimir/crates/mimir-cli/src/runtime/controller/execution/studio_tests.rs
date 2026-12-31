@@ -16,6 +16,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Default)]
 struct Evidence {
+    memory: bool,
+    disable_on_retry: bool,
+    actions: Vec<Value>,
     resident_model: Option<Value>,
     operations: std::collections::HashMap<String, Value>,
     acquires: Vec<Value>,
@@ -111,6 +114,19 @@ impl Server {
                     let mut sse = false;
                     let payload = match path {
                         "/" => { status = 404; "{}".into() }
+                        "/api/coding/memory/action" => {
+                            let mut record = ev.lock().unwrap();
+                            let action = body["action"].as_str().unwrap();
+                            record.actions.push(body.clone());
+                            let (revision, text) = match action {
+                                "context" if record.actions.iter().any(|event| event["action"] == "update") => (6, ""),
+                                "context" => (4, "<remembered_facts>personal.theme: \"isolated-personal-fact\"</remembered_facts>"),
+                                "read" if body["arguments"]["lookup"] == "editor" => (4, "<remembered_facts>personal.editor: \"Vim\"</remembered_facts>"),
+                                "read" => (4, "Matching memory keys: code_language, reply_language"),
+                                _ => (5, "Forgot editor."),
+                            };
+                            json!({"enabled":record.memory, "revision":revision, "text":text, "error":false}).to_string()
+                        }
                         "/api/coding/local-models/catalog" => {
                             let ids: &[&str] = if change.load(Ordering::SeqCst) { &["second"] } else { &["first", "second"] };
                             let resident = ev.lock().unwrap().resident_model.clone();
@@ -141,8 +157,20 @@ impl Server {
                             let call = { let mut ev = ev.lock().unwrap(); ev.inference.push(body.clone()); ev.inference.len() };
                             sender.send("inference".into()).unwrap();
                             inf.acquire().await.unwrap().forget();
+                            if call == 1 && ev.lock().unwrap().disable_on_retry {
+                                ev.lock().unwrap().memory = false;
+                                let _ = socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await;
+                                return;
+                            }
                             sse = true;
-                            let event = if call == 1 && ask.load(Ordering::SeqCst) {
+                            let event = if call <= 3 && ev.lock().unwrap().memory {
+                                let (name, args) = match call {
+                                    1 => ("read_memory", json!({"lookup":"editor"})),
+                                    2 => ("read_memory", json!({"lookup":"language"})),
+                                    _ => ("update_memory", json!({"key":"editor","value":null})),
+                                };
+                                json!({"id":"completion","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":format!("memory-{call}"),"type":"function","function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]})
+                            } else if call == 1 && ask.load(Ordering::SeqCst) {
                                 json!({"id":"completion","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"question-tool","type":"function","function":{"name":"ask_user","arguments":json!({"questions":[{"id":"path","prompt":"Which path?","allow_multiple":false,"options":[{"label":"src","description":"source"},{"label":"tests","description":"tests"}]}]}).to_string()}}]},"finish_reason":"tool_calls"}]})
                             } else { json!({"id":"completion","choices":[{"index":0,"delta":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}) };
                             format!("data: {event}\n\ndata: [DONE]\n\n")
@@ -213,6 +241,96 @@ impl Server {
             .unwrap();
         (runtime, attachment)
     }
+}
+
+#[tokio::test]
+async fn personal_memory_is_scoped_to_enabled_root_turns() {
+    let mut server = Server::new().await;
+    server.evidence.lock().unwrap().memory = true;
+    let temp = tempfile::tempdir().unwrap();
+    let (runtime, attachment) = server.controller(temp.path()).await;
+    let controller = &attachment.controller;
+    let mut request = controller
+        .submit(
+            mimir_agent::RunInput::new("forget my editor"),
+            InputDelivery::Start,
+        )
+        .await
+        .unwrap();
+    server.event("inference").await;
+    let catalog = &controller.tool_catalog;
+    for root in [true, false] {
+        let view = crate::agent::tools::tool_view_for_agent(
+            catalog, root, false, true, true, true, None, true,
+        );
+        let snapshot = view.snapshot();
+        for name in ["read_memory", "update_memory"] {
+            assert_eq!(snapshot.get(name).is_some(), root);
+        }
+    }
+    server.inference.add_permits(5);
+    assert!(request.completion.outcome().await.unwrap().is_ok());
+    server.evidence.lock().unwrap().memory = false;
+    let mut next = controller
+        .submit(mimir_agent::RunInput::new("again"), InputDelivery::Start)
+        .await
+        .unwrap();
+    assert!(next.completion.outcome().await.unwrap().is_ok());
+    {
+        let evidence = server.evidence.lock().unwrap();
+        let actions = &evidence.actions;
+        assert_eq!(actions.len(), 8);
+        assert_eq!(actions[0]["conversation_id"], "local-boundary");
+        assert_eq!(actions[1]["arguments"]["lookup"], "editor");
+        assert_eq!(actions[1]["revision"], 4);
+        assert_eq!(actions[5]["revision"], 4);
+        assert_eq!(
+            actions[5]["arguments"],
+            json!({"key":"editor","value":null})
+        );
+        let calls = &evidence.inference;
+        let fact = "isolated-personal-fact";
+        assert_eq!(calls.len(), 5);
+        for (i, call) in calls.iter().enumerate() {
+            let messages = call["messages"].to_string();
+            assert_eq!(messages.contains("Vim"), i == 1 || i == 2);
+            assert_eq!(messages.contains("reply_language"), i == 2);
+        }
+        for (call, enabled) in [(&calls[0], true), (&calls[3], false), (&calls[4], false)] {
+            assert_eq!(call["messages"].to_string().contains(fact), enabled);
+            for name in ["read_memory", "update_memory"] {
+                assert_eq!(call["tools"].to_string().contains(name), enabled);
+            }
+        }
+    }
+    attachment.release().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn personal_memory_is_rechecked_after_a_rate_limit() {
+    let server = Server::new().await;
+    server.evidence.lock().unwrap().memory = true;
+    server.evidence.lock().unwrap().disable_on_retry = true;
+    server.inference.add_permits(2);
+    let temp = tempfile::tempdir().unwrap();
+    let (runtime, attachment) = server.controller(temp.path()).await;
+    let mut request = attachment
+        .controller
+        .submit(mimir_agent::RunInput::new("hello"), InputDelivery::Start)
+        .await
+        .unwrap();
+    assert!(request.completion.outcome().await.unwrap().is_ok());
+    {
+        let calls = &server.evidence.lock().unwrap().inference;
+        assert_eq!(calls.len(), 2);
+        let fact = "isolated-personal-fact";
+        assert!(calls[0]["messages"].to_string().contains(fact));
+        assert!(!calls[1]["messages"].to_string().contains(fact));
+        assert!(!calls[1]["tools"].to_string().contains("read_memory"));
+    }
+    attachment.release().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]

@@ -239,6 +239,27 @@ export async function readChatGit(id: string): Promise<CodingChatGit | null> {
   return chatGit(await response.json());
 }
 
+export async function requestCodingMemory(id: string, threadEnabled?: boolean) {
+  const response = await codingRequest(
+    `/conversations/${encodeURIComponent(id)}/memory`,
+    threadEnabled === undefined
+      ? { cache: "no-store" }
+      : {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ thread_enabled: threadEnabled }),
+        },
+  );
+  const data: unknown = await response.json();
+  if (
+    !isRecord(data) ||
+    typeof data.enabled !== "boolean" ||
+    typeof data.thread_enabled !== "boolean" ||
+    typeof data.available !== "boolean"
+  ) throw new Error("Invalid Code memory status.");
+  return { enabled: data.enabled, threadEnabled: data.thread_enabled, available: data.available };
+}
+
 export const codingRuntimeApi: CodingRuntimeApi = {
   async readStatus() {
     return await (await codingRequest("/runtime")).json();

@@ -54,7 +54,7 @@ async def _coding_credential(request: Request, _ = Depends(get_current_credentia
         raise _http_error(exc) from exc
 
 
-# Only these four callbacks accept the private local-model lease. A lease
+# Only native callbacks accept the private runtime lease. A lease
 # cannot be used to browse a project, join a session or change permissions.
 _local_models = APIRouter(dependencies = [Depends(get_current_credential)])
 _interactive = APIRouter(dependencies = [Depends(_coding_credential)])
@@ -629,6 +629,130 @@ def _local_serving(
         ):
             return serving
     raise HTTPException(403, "The local model session for this request has ended.")
+
+
+class MemoryPreference(BaseModel):
+    model_config = ConfigDict(extra = "forbid", strict = True)
+    thread_enabled: bool
+
+
+class MemoryAction(BaseModel):
+    model_config = ConfigDict(extra = "forbid", strict = True)
+    incarnation: str = Field(min_length = 1, max_length = 128)
+    conversation_id: str = Field(min_length = 1, max_length = 128)
+    action: Literal["context", "read", "update"]
+    arguments: dict = Field(default_factory = dict)
+    revision: int | None = Field(default = None, ge = 0)
+    context_length: int | None = Field(default = None, ge = 0)
+
+
+def _memory_status(request: Request, conversation_id: str):
+    from core import chat_memory
+    from state.tool_policy import get_tool_policy
+    from storage.studio_db import get_app_setting
+    from utils.host_policy import tunnel_connector_active
+    from utils.remote_access_settings import remote_access_allows_tools
+
+    runtime = getattr(request.app.state, "coding_runtime", None)
+    return {
+        "enabled": chat_memory.enabled(),
+        "thread_enabled": not get_app_setting("coding.memory_disabled:" + conversation_id, False),
+        "available": getattr(runtime, "local_serving", None) is not None
+        and get_tool_policy() is not False
+        # The native callback is always local, even for a conversation started over a tunnel.
+        and (not tunnel_connector_active() or remote_access_allows_tools()),
+    }
+
+
+@_interactive.get("/conversations/{conversation_id}/memory")
+def memory_status(request: Request, conversation_id: str, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return _memory_status(request, conversation_id)
+
+
+@_interactive.put("/conversations/{conversation_id}/memory")
+def set_memory_preference(
+    request: Request, conversation_id: str, body: MemoryPreference, response: Response
+):
+    from storage.studio_db import upsert_app_settings
+    upsert_app_settings(
+        {"coding.memory_disabled:" + conversation_id: not body.thread_enabled}, read_back = False
+    )
+    return memory_status(request, conversation_id, response)
+
+
+@_local_models.post("/memory/action")
+def memory_action(request: Request, body: MemoryAction, response: Response):
+    from core import chat_memory
+
+    _local_serving(request, body.incarnation)
+    response.headers["Cache-Control"] = "no-store"
+    if not all(_memory_status(request, body.conversation_id).values()):
+        return dict(enabled = False, revision = 0, text = "Memory is off.", error = True)
+
+    args = body.arguments
+    try:
+        if body.action == "update":
+            if body.revision is None or set(args) != {"key", "value"}:
+                raise ValueError("Supply a personal memory key and value, or null to forget.")
+            revision = chat_memory.update(None, args["key"], args["value"], body.revision)
+            if revision == body.revision:
+                text = (
+                    "Memory unchanged. No matching key."
+                    if args["value"] is None
+                    else "Memory unchanged."
+                )
+            else:
+                text = ("Forgot " if args["value"] is None else "Saved ") + args["key"] + "."
+        else:
+            if args and (body.action != "read" or set(args) != {"lookup"}):
+                raise ValueError("Only personal memory lookup is available.")
+            memory = chat_memory.read()
+            revision = memory["revision"]
+            if body.revision is not None and body.revision != revision:
+                raise ValueError("Memory changed. Please try again on the next turn.")
+            if "lookup" in args:
+                query = args["lookup"]
+                if not isinstance(query, str) or not query.strip() or len(query) > 128:
+                    raise ValueError("Supply a short memory key or keyword.")
+                term = query.strip().casefold().removeprefix("personal.").strip()
+                if not term:
+                    raise ValueError("Supply a short memory key or keyword.")
+                entries = memory["entries"]
+                key = term.replace(" ", "_")
+                memory["entries"] = (
+                    {key: entries[key]}
+                    if key in entries
+                    else {
+                        k: v
+                        for k, v in entries.items()
+                        if key in k or term in v["value"].casefold()
+                    }
+                )
+                matches = list(memory["entries"])
+                if len(matches) > 1:
+                    text = "Matching memory keys: " + ", ".join(matches[:8])
+                    if len(matches) > 8:
+                        text += f" (+{len(matches) - 8} more, narrow the query)"
+                    return dict(enabled = True, revision = revision, text = text, error = False)
+            limit = min(body.context_length or 8192, 131072)
+            unique = "lookup" in args and len(memory["entries"]) == 1
+            if unique:
+                # A specific lookup may need more room than the automatic context slice.
+                limit = min(limit * 8, 16 * 16384)
+            block = chat_memory.personal_context(memory, limit)
+            if unique and block["omitted"]:
+                raise ValueError("This fact is too large to read. Shorten it in Memory settings.")
+            text = block["text"]
+            if block["omitted"]:
+                text += (
+                    f"\n{block['omitted']} memories omitted. Use read_memory with a specific key."
+                )
+            elif not text and body.action == "read":
+                text = "No matching memories."
+        return dict(enabled = True, revision = revision, text = text, error = False)
+    except ValueError as exc:
+        return dict(enabled = True, revision = body.revision or 0, text = str(exc), error = True)
 
 
 class LocalModelLoad(BaseModel):
