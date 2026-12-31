@@ -265,9 +265,44 @@ fn apply_thinking_options(
     }
 }
 
+pub(super) fn prepare_for_local_template(base_url: &str, body: &mut serde_json::Value) {
+    if !crate::provider_http::is_loopback_url(base_url) {
+        return;
+    }
+    // Strict templates reject the adjacent user messages produced by a checkpoint and a new prompt.
+    if let Some(messages) = body["messages"].as_array_mut() {
+        messages.dedup_by(|next, previous| {
+            if previous["role"] != "user" || next["role"] != "user" {
+                return false;
+            }
+            join_user_content(&mut previous["content"], next["content"].take());
+            true
+        });
+    }
+    pass_thinking_to_template(body);
+}
+
+fn join_user_content(previous: &mut serde_json::Value, next: serde_json::Value) {
+    use serde_json::Value;
+
+    if let (Value::String(text), Value::String(more)) = (&mut *previous, &next) {
+        text.push_str("\n\n");
+        text.push_str(more);
+        return;
+    }
+    let user_parts = |content| match content {
+        Value::Array(parts) => parts,
+        text => vec![serde_json::json!({ "type": "text", "text": text })],
+    };
+    let mut parts = user_parts(previous.take());
+    parts.push(serde_json::json!({ "type": "text", "text": "\n\n" }));
+    parts.extend(user_parts(next));
+    *previous = Value::Array(parts);
+}
+
 /// Local servers hand the thinking switch to the chat template only from
 /// `chat_template_kwargs`. A value set in the model's body params stays.
-pub(crate) fn pass_thinking_to_template(body: &mut serde_json::Value) {
+fn pass_thinking_to_template(body: &mut serde_json::Value) {
     let Some(enabled) = body.get("enable_thinking").cloned() else {
         return;
     };
@@ -402,6 +437,67 @@ fn assistant_reasoning(content: &MessageContent) -> String {
 mod tests {
     use super::*;
     use mimir_types::{ImageSource, ProviderMetadata, ThinkingKind};
+
+    #[test]
+    fn only_local_templates_combine_checkpoints_and_follow_ups() {
+        let mut request = CompletionRequest::new("chat");
+        request.instructions.stable = Some("stable".into());
+        request.messages = vec![
+            Message::user("checkpoint"),
+            Message::user("prompt"),
+            Message::user("retry"),
+            Message::system("runtime"),
+            Message::assistant("answer"),
+            Message::user("next"),
+            Message::user("correction"),
+        ];
+        request.options.reasoning_effort = Some(ReasoningEffort::Off);
+        let mut body = build_body(&request, "chat", false, None, true);
+        let original = body.clone();
+        prepare_for_local_template("https://api.openai.com/v1", &mut body);
+        assert_eq!(body, original);
+
+        prepare_for_local_template("http://127.0.0.1:8888/v1", &mut body);
+        assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+        assert_eq!(
+            body["messages"],
+            serde_json::json!([
+                {"role": "system", "content": "stable"},
+                {"role": "user", "content": "checkpoint\n\nprompt\n\nretry\n\nruntime"},
+                {"role": "assistant", "content": "answer"},
+                {"role": "user", "content": "next\n\ncorrection"},
+            ])
+        );
+    }
+
+    #[test]
+    fn local_templates_preserve_images_and_tool_boundaries() {
+        let image = |url: &str| serde_json::json!({"type": "image_url", "image_url": {"url": url}});
+        let mut body = serde_json::json!({"messages": [
+            {"role": "user", "content": "checkpoint"},
+            {"role": "user", "content": [image("first")]},
+            {"role": "user", "content": [image("second")]},
+            {"role": "user", "content": "compare"},
+            {"role": "assistant", "tool_calls": [{"id": "a"}, {"id": "b"}]},
+            {"role": "tool", "tool_call_id": "a", "content": "one"},
+            {"role": "tool", "tool_call_id": "b", "content": "two"},
+            {"role": "assistant", "content": "done"},
+            {"role": "user", "content": "next"},
+        ]});
+        let original = body.clone();
+        prepare_for_local_template("http://localhost/v1", &mut body);
+        let messages = body["messages"].as_array().unwrap();
+        let gap = serde_json::json!({"type": "text", "text": "\n\n"});
+        assert_eq!(
+            messages[0],
+            serde_json::json!({"role": "user", "content": [
+                {"type": "text", "text": "checkpoint"}, gap,
+                image("first"), gap, image("second"), gap,
+                {"type": "text", "text": "compare"},
+            ]})
+        );
+        assert_eq!(messages[1..], original["messages"].as_array().unwrap()[4..]);
+    }
 
     #[test]
     fn a_local_server_gets_the_thinking_switch_for_its_template() {
