@@ -61,8 +61,9 @@ pub use message::{
     IMAGE_SOURCE_TYPE_SESSION_ARTIFACT, ImageDetail, ImageSource, Message, MessageContent,
     MessageMetadata, OpenAiResponsesMetadata, OpenAiResponsesPhase, ProviderMetadata,
     RequestTokenAnchor, Role, SystemMessage, TOOL_RESULT_MODEL_GUIDANCE_KEY, ThinkingKind,
-    ToolOutcome, ToolResultContent, ToolResultMessage, USER_PLUGIN_NOTICES_KEY,
-    USER_SELECTED_MENTION_RANGES_KEY, USER_SUBAGENT_COMPLETIONS_KEY, UserMessage,
+    ToolOutcome, ToolResultContent, ToolResultMessage, USER_DIRECT_SHELL_KEY,
+    USER_PLUGIN_NOTICES_KEY, USER_SELECTED_MENTION_RANGES_KEY, USER_SUBAGENT_COMPLETIONS_KEY,
+    UserMessage,
 };
 #[doc(inline)]
 pub use mode::SessionMode;

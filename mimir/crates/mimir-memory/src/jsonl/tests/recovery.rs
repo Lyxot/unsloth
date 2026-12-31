@@ -9,6 +9,163 @@ use serde_json::json;
 use tokio::io::AsyncWriteExt;
 
 #[tokio::test]
+async fn conversation_search_respects_branches_and_fresh_plan_context() -> Result<()> {
+    use crate::SessionCompactionTrigger::{Automatic, Manual, PlanHandoff};
+    let root_dir = tempfile::tempdir()?;
+    let store = JsonlSessionStore::new(root_dir.path().canonicalize()?);
+    let token = CancellationToken::new();
+    let search = || store.search_conversation("chat", "ink", &token);
+    assert!(search().await?.matches.is_empty());
+    let root = write_test_message_entry(&store, "chat", Message::user("ink"), None).await?;
+    write_test_message_entry(&store, "chat", Message::assistant("pink"), None).await?;
+    write_test_message_entry(&store, "other", Message::user("ink elsewhere"), None).await?;
+    store
+        .move_active_leaf("chat", SessionLeafTarget::entry(root.clone()), None)
+        .await?;
+    assert_eq!(search().await?.matches, [(Role::User, "ink".into())]);
+    for trigger in [Manual, Automatic, PlanHandoff] {
+        let checkpoint = crate::SessionCompaction {
+            trigger,
+            source_revision: store.session_revision("chat").await?,
+            source_boundary: root.clone(),
+            messages: vec![Message::assistant("ink summary")],
+            usage: Default::default(),
+        };
+        store.append_compaction("chat", checkpoint).await?;
+        if trigger != PlanHandoff {
+            assert_eq!(search().await?.matches, [(Role::User, "ink".into())]);
+        }
+    }
+    write_test_message_entry(&store, "chat", Message::assistant("new ink"), None).await?;
+    assert_eq!(
+        search().await?.matches,
+        [(Role::Assistant, "new ink".into())]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn conversation_search_is_limited_to_visible_prompts_and_replies() -> Result<()> {
+    use mimir_types::{MessageContent, MessageMetadata, StopReason};
+    let root_dir = tempfile::tempdir()?;
+    let store = JsonlSessionStore::new(root_dir.path().canonicalize()?);
+    let messages = [
+        Message::user_blocks(vec![
+            ContentBlock::DisplayText {
+                text: "show request".into(),
+            },
+            ContentBlock::ModelContext {
+                text: "show hidden context".into(),
+            },
+        ]),
+        Message::assistant_blocks(vec![
+            ContentBlock::Text {
+                text: "show reply".into(),
+                provider_metadata: Default::default(),
+            },
+            ContentBlock::Thinking {
+                thinking: "show reasoning".into(),
+                signature: String::new(),
+                kind: Default::default(),
+                duration_ms: 0,
+                provider_metadata: Default::default(),
+            },
+        ]),
+        Message::assistant_blocks(vec![ContentBlock::DisplayText {
+            text: "show local output".into(),
+        }]),
+        Message::user_with_details(
+            "<user_shell_command status=\"succeeded\">\ncommand: echo show\n\nshow\n</user_shell_command>",
+            json!({"direct_shell": {"command":"echo show","is_error":false,"bounded_output":"show"}}),
+        ),
+        Message::user_with_details(
+            "show @note",
+            json!({"selected_mention_ranges":[{"start":5,"end":10}]}),
+        ),
+        Message::assistant_with_metadata(
+            MessageContent::Text("show diagnostics".into()),
+            MessageMetadata {
+                stop_reason: Some(StopReason::Error),
+                ..Default::default()
+            },
+        ),
+        Message::system("show system"),
+        Message::tool_result("id", "shell", "show tool output", false),
+    ];
+    store
+        .append_entries(
+            "chat",
+            SessionAppendParent::Active,
+            &messages.map(SessionAppendItem::Message),
+        )
+        .await?;
+    let found = store
+        .search_conversation("chat", "show", &CancellationToken::new())
+        .await?;
+    assert_eq!(
+        found.matches,
+        [
+            (Role::User, "show @note".into()),
+            (Role::Assistant, "show reply".into()),
+            (Role::User, "show request".into())
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn conversation_search_bounds_work_and_keeps_literal_utf8() -> Result<()> {
+    let root_dir = tempfile::tempdir()?;
+    let store = JsonlSessionStore::new(root_dir.path().canonicalize()?);
+    let token = CancellationToken::new();
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert!(matches!(
+        store.search_conversation("chat", "word", &cancelled).await,
+        Err(MimirError::Cancelled)
+    ));
+    let query = format!("É.*{}", "🔎".repeat(125));
+    for invalid in ["  ", &format!("{query}X")] {
+        assert!(
+            store
+                .search_conversation("chat", invalid, &token)
+                .await
+                .is_err()
+        );
+    }
+    let padding = "雪".repeat(100);
+    let needle = query.to_lowercase();
+    for i in 0..6 {
+        let message = Message::user(format!("{padding}{needle}{i}{padding}"));
+        write_test_message_entry(&store, "chat", message, None).await?;
+    }
+    let found = store.search_conversation("chat", &query, &token).await?;
+    assert_eq!(found.matches.len(), 5);
+    assert!(found.limited);
+    for (index, (_, text)) in found.matches.iter().enumerate() {
+        assert!(text.contains(&format!("{needle}{}", 5 - index)));
+        assert!(text.starts_with('…') && text.ends_with('…') && text.len() < 850);
+    }
+    write_test_message_entry(
+        &store,
+        "chat",
+        Message::user("x".repeat(4 * 1024 * 1024)),
+        None,
+    )
+    .await?;
+    let found = store.search_conversation("chat", &query, &token).await?;
+    assert!(found.matches.is_empty() && found.limited);
+    let mut entries = vec![SessionAppendItem::Message(Message::user("earlier"))];
+    entries.extend((0..8192).map(|_| SessionAppendItem::Mode(mimir_types::SessionMode::Build)));
+    store
+        .append_entries("long", SessionAppendParent::Active, &entries)
+        .await?;
+    let found = store.search_conversation("long", "earlier", &token).await?;
+    assert!(found.matches.is_empty() && found.limited);
+    Ok(())
+}
+
+#[tokio::test]
 async fn cached_append_rejects_corrupted_durable_file() {
     let temp = tempfile::tempdir().unwrap();
     let memory = JsonlSessionStore::with_cwd(temp.path(), "/workspace/app");

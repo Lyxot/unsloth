@@ -14,6 +14,8 @@ use crate::subagents::{
 };
 use mimir_agent::profiles::AgentToolFilter;
 
+use super::conversation;
+
 pub(crate) struct SessionToolCatalog {
     pub(crate) catalog: mimir_tools::ToolCatalog,
     pub(crate) web_search: mimir_tools::web_search::WebSearchTool,
@@ -38,6 +40,7 @@ pub(crate) fn session_tool_catalog(
     add_native(std::sync::Arc::new(mimir_tools::file_edit::EditFileTool));
     add_native(std::sync::Arc::new(mimir_tools::glob_tool::GlobTool));
     add_native(std::sync::Arc::new(mimir_tools::grep_tool::GrepTool));
+    add_native(std::sync::Arc::new(conversation::SearchConversationTool));
     if unattended {
         add_native(std::sync::Arc::new(mimir_tools::shell::UnattendedShellTool));
     } else {
@@ -108,11 +111,12 @@ pub(crate) fn tool_view_for_agent(
         .filtered(mimir_tools::ToolFilter::new(move |descriptor| {
             let name = descriptor.name();
             (can_ask_user || name != mimir_tools::tool_names::ASK_USER)
-                // Goals belong to the root session.
+                // Goals and conversation history belong to the root session.
                 && (root
                     || !matches!(
                         name,
                         mimir_tools::tool_names::UPDATE_GOAL | mimir_tools::tool_names::FINISH_GOAL
+                            | conversation::NAME
                     ))
                 && (model_supports_images || name != mimir_tools::tool_names::VIEW_IMAGE)
                 && (mcp_enabled || name != crate::mcp::TOOL_NAME)

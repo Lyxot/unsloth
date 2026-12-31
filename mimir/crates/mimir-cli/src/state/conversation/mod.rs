@@ -13,7 +13,7 @@ use mimir_tools::ask_user::{AskUserQuestion, AskUserResponse};
 use mimir_tools::status_update::StatusItem;
 use mimir_tools::{ShellExecutionMetadata, ToolDisplayKind, ToolOutputProfile, ToolPresentation};
 use mimir_types::{
-    ContentBlock, Message, PromptCommandTextRange, Role, ThinkingKind,
+    ContentBlock, Message, PromptCommandTextRange, Role, ThinkingKind, USER_DIRECT_SHELL_KEY,
     USER_SELECTED_MENTION_RANGES_KEY,
 };
 use serde::{Deserialize, Serialize};
@@ -324,8 +324,6 @@ impl ShellTranscript {
     }
 }
 
-const DIRECT_SHELL_DETAILS_KEY: &str = "direct_shell";
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DirectShellMessageDetails {
     command: String,
@@ -361,13 +359,13 @@ impl DirectShellMessageDetails {
         if let Some(map) = details.as_object_mut()
             && let Ok(value) = serde_json::to_value(self)
         {
-            map.insert(DIRECT_SHELL_DETAILS_KEY.to_string(), value);
+            map.insert(USER_DIRECT_SHELL_KEY.to_string(), value);
         }
     }
 
     fn from_details(details: &Value) -> Option<Self> {
         let persisted: Self =
-            serde_json::from_value(details.get(DIRECT_SHELL_DETAILS_KEY)?.clone()).ok()?;
+            serde_json::from_value(details.get(USER_DIRECT_SHELL_KEY)?.clone()).ok()?;
         (!persisted.command.trim().is_empty()).then_some(persisted)
     }
 }

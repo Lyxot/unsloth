@@ -4,6 +4,8 @@
 
 pub(crate) mod command_interception;
 
+mod conversation;
+
 pub(crate) mod guest_interception;
 
 pub(crate) mod guest_interception_codec;
@@ -424,7 +426,7 @@ impl MimirAgentBuilder {
             .tool_catalog(tool_view)
             .prompt_context_registry(self.prompt_context.clone())
             .working_dir(session.cwd.clone())
-            .shared_memory(session_memory)
+            .shared_memory(Arc::clone(&session_memory))
             .shared_usage_journal(Arc::clone(&self.usage_journal))
             .root_session_id(session.id.clone())
             .tool_output_artifact_dir(artifact_dir)
@@ -475,7 +477,9 @@ impl MimirAgentBuilder {
             };
         }
         let tool_extensions = self.agent_tool_extensions();
-        if !root {
+        if root {
+            tool_extensions.insert(conversation::History(session_memory));
+        } else {
             // Children answer to their parent, not the session's user or wakeups.
             tool_extensions.remove::<mimir_tools::ask_user::UserResponderHandle>();
             tool_extensions.remove::<mimir_tools::BoundarySignal>();
