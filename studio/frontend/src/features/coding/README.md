@@ -382,7 +382,7 @@ Continue anyway. Cancelling retains a known-unsent in-memory draft and never sen
 Stop to another owner. The prompt-side native guard closes races after preflight;
 its rejection opens the same warning while clearing definitively rejected pending
 delivery. Continue anyway supplies `overlap_confirmed: true` for this submission.
-Checking the box when continuing remembers the exact folder in this browser.
+Checking the box when continuing remembers the exact folder locally.
 Workspace settings can clear the exceptions or turn warnings off across projects.
 Both preferences confirm overlap at preflight. Neither changes command approvals.
 Already accepted key retries remain native deduplication and do not run a fresh

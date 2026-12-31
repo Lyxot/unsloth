@@ -2242,7 +2242,7 @@ export const en = {
     codingAgent: {
       permissions: {
         title: "Project permissions",
-        description: "Defaults for new project chats in this browser. Existing chats keep their own choices.",
+        description: "Choose permissions for new project chats. Existing chats keep their current permissions.",
         terminal: "Terminal commands",
         scope: "Code checks the sandbox available for each folder. Full access requires confirmation in the chat.",
         edits: "Ask before edits",
@@ -2255,7 +2255,7 @@ export const en = {
         pin: "Keep workspace details open",
         pinHint: "Show the status card when the window has room for it.",
         warn: "Warn when other work is active in the project",
-        warnHint: "Ask before sending to a project where another chat is working. Both chats can change the same files. This setting applies in this browser.",
+        warnHint: "Ask before sending a message if another chat is working in the same folder. Both chats can change the same files.",
         skipped: "Projects with warnings turned off",
         clearSkipped: "Clear exceptions",
         saveError: "Couldn’t save the project warning preference.",
@@ -2292,7 +2292,7 @@ export const en = {
         general: "Conversation behavior",
         preferred: "New chat model",
         keywords: "default reasoning thinking effort preserve cloud local",
-        preferredHint: "Applies in this browser. You can pick another model for one chat. Local thinking preferences apply when the model supports them at chat creation. Cloud models receive the messages and files you send.",
+        preferredHint: "You can choose a different model for any chat. Supported local models use your thinking preferences when the chat starts. Cloud models receive the messages and files you send.",
         recent: "Automatic (last used)",
         thinking: "New chat thinking effort",
         preserveHint: "Keep the model’s thinking in follow-up requests. This can use more context.",

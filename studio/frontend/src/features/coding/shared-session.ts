@@ -46,9 +46,12 @@ if (typeof window !== "undefined") {
 
 export function rememberProjectPermissions(permissions: ProjectPermissions) {
   if (codingSession.saveProjectPermissions(permissions)) {
-    toast.success("Saved permissions for new project chats in this browser.", { position: "bottom-center", duration: 2500 });
+    toast.success("Saved permissions for new project chats.", {
+      position: "bottom-center",
+      duration: 2500,
+    });
   } else {
-    toast.error("Could not save the defaults. Check browser storage and try again.");
+    toast.error("Couldn’t save project permissions. Check that local storage is available and try again.");
   }
 }
 

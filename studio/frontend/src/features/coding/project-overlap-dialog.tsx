@@ -76,12 +76,11 @@ export function ProjectOverlapDialog({
             </ul>
           </details>
           <p className="text-muted-foreground">
-            Studio doesn't lock the folder, so both chats can change the same
-            files.
+            Both chats can change the same files.
           </p>
           <label className="flex cursor-pointer items-center gap-2">
             <Checkbox checked={remember} onCheckedChange={(value) => setRemember(value === true)} />
-            Don’t warn again for this project in this browser
+            Don’t warn again for this project
           </label>
           {disabled && (
             <output className="block">

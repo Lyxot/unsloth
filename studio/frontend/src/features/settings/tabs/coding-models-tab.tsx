@@ -138,7 +138,7 @@ function ProjectPermissionDefaults() {
         <Switch aria-label={edits} disabled={disabled} checked={projectPermissions.askBeforeEdits}
           onCheckedChange={(askBeforeEdits) => save({ askBeforeEdits })} />
       </SettingsRow>
-      {failed && <p role="alert" className="text-sm text-destructive">Could not save the defaults in this browser.</p>}
+      {failed && <p role="alert" className="text-sm text-destructive">Couldn’t save your project defaults.</p>}
     </SettingsSection>
   );
 }
