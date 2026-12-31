@@ -95,12 +95,11 @@ function attachmentLimit(item: LibraryItem): number {
 
 const NO_FOLDERS: LibraryActions["folders"] = [];
 
-export function LibraryAttachmentPicker({ onClose, images, onCloseAutoFocus }: {
+export function LibraryAttachmentPicker({ onClose, destination, onCloseAutoFocus }: {
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
-  images?: {
-    accepts: (item: LibraryItem) => boolean;
-    maxBytes: number;
+  destination?: {
+    maxBytes: (item: LibraryItem) => number | undefined;
     add: (file: File) => Promise<void>;
   };
 }) {
@@ -168,16 +167,15 @@ export function LibraryAttachmentPicker({ onClose, images, onCloseAutoFocus }: {
     attach.current = createLibraryComposerAttachment<LibraryItem>({
       getTarget: () => currentTarget.current,
       getSession: getAuthSessionEpoch,
-      isEditing: () => valid() && (images != null || aui.composer().getState().isEditing),
-      read: (item) => libraryItemFile(item, images?.maxBytes ?? attachmentLimit(item)),
-      add: (file) => images ? images.add(file) : aui.composer().addAttachment(file),
+      isEditing: () => valid() && (destination != null || aui.composer().getState().isEditing),
+      read: (item) => libraryItemFile(item, destination?.maxBytes(item) ?? attachmentLimit(item)),
+      add: (file) => destination ? destination.add(file) : aui.composer().addAttachment(file),
     });
-  }, [aui, valid, images]);
+  }, [aui, valid, destination]);
 
   const results = useMemo(() => {
     const search = query.trim().toLocaleLowerCase();
     return items
-      .filter((item) => !images || images.accepts(item))
       .filter((item) =>
         `${searchNames(item).join(" ")} ${item.fileName ?? ""}`
           .toLocaleLowerCase()
@@ -185,7 +183,7 @@ export function LibraryAttachmentPicker({ onClose, images, onCloseAutoFocus }: {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 200);
-  }, [items, query, images]);
+  }, [items, query]);
 
 
   const [before] = useState(() => getPlayback().track?.id);
@@ -218,7 +216,8 @@ export function LibraryAttachmentPicker({ onClose, images, onCloseAutoFocus }: {
       // Sizes first, so a too-large file stops the batch before any is added.
       for (const item of picked) {
         current = item;
-        if (item.sizeBytes !== null && item.sizeBytes > (images?.maxBytes ?? attachmentLimit(item)))
+        const limit = destination?.maxBytes(item) ?? attachmentLimit(item);
+        if (item.sizeBytes !== null && item.sizeBytes > limit)
           throw new LibraryFileTooLarge(item.name);
       }
       for (const item of picked) {

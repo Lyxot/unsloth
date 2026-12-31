@@ -251,6 +251,7 @@ function commandComposer(
       ...followUpControls,
       "./composer-decisions": { ComposerDecisionHost: () => null, decisionOwnsInput: () => false },
       "./composer-actions": { ComposerActions: "composer-actions" },
+      "./composer-attachments": { CodingAttachments: "composer-attachments" },
       "./composer-toolbar": { composerToolbarChips: [] },
       "./goal-draft": { openGoalDraft: () => {} },
       "./workspace-model": { composerDecision: () => null, composerPlaceholder: () => "Do anything…" },

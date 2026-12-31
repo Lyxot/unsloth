@@ -246,9 +246,10 @@ test("count and 20 MiB total bounds are enforced before reading and on add", () 
     /total at most 20 MiB/,
   );
   assert.equal(draft.getSnapshot().images.length, 2);
-  draft.removeImage("image");
-  assert.equal(draft.getSnapshot().images.length, 1);
-  draft.removeImage("second");
+  draft.removeAttachment("image");
+  assert.deepEqual(draft.getSnapshot().images.map(({ id }) => id), ["second"]);
+  draft.removeAttachment("second");
+  assert.deepEqual(draft.getSnapshot().images, []);
   assert.throws(
     () =>
       draft.addImages(

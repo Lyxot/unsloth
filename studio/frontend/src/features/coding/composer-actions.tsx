@@ -4,12 +4,14 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { AtSign, BookOpen, FileText, ImagePlus, Library, Plus } from "lucide-react";
 import { LibraryAttachmentPicker } from "@/components/assistant-ui/library-attachment-picker";
+import { getAuthSessionEpoch } from "@/features/auth";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuShortcut, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PromptStorageDialog } from "@/features/chat/prompt-storage/prompt-storage-dialog";
 import { savedPromptInsertion } from "@/features/chat/prompt-storage/insert-prompt";
+import { isTextAttachmentName } from "@/features/chat/text-attachment-accept";
 import { LibraryAttachmentTargetContext, type LibraryItem } from "@/features/library";
 import { libraryFileName, libraryFileType } from "@/features/library/file-name";
 import {
@@ -20,13 +22,12 @@ import { type CodingInputDraft, IMAGE_LIMITS, IMAGE_TYPES, MAX_IMAGE_BYTES } fro
 type View = "menu" | "prompts" | "library";
 
 export function ComposerActions({
-  draft, disabled, canMention, input, attach, mention, commitText,
+  draft, disabled, canMention, input, mention, commitText,
 }: {
   draft: CodingInputDraft;
   disabled: boolean;
   canMention: boolean;
   input: React.RefObject<HTMLTextAreaElement | null>;
-  attach: () => void;
   mention: () => void;
   commitText: (text: string, cursor: number) => void;
 }) {
@@ -36,8 +37,21 @@ export function ComposerActions({
   const open = (view: View) => setActive({ draft, view });
   const menu = active?.view === "menu";
   const restore = useRef(false);
-  const textFiles = useRef<HTMLInputElement>(null);
-  const fileDraft = useRef<CodingInputDraft | null>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const images = useRef<HTMLInputElement>(null);
+  const picker = useRef<{ draft: CodingInputDraft; session: number } | null>(null);
+  const chooseFiles = (control: HTMLInputElement | null) => {
+    picker.current = { draft, session: getAuthSessionEpoch() };
+    control?.click();
+  };
+  const attachPicked = (control: HTMLInputElement, imagesOnly: boolean) => {
+    const selected = Array.from(control.files ?? []);
+    control.value = "";
+    const origin = picker.current;
+    picker.current = null;
+    if (disabled || (origin && (origin.draft !== draft || origin.session !== getAuthSessionEpoch()))) return;
+    void draft.attach(selected, { imagesOnly });
+  };
   const toggleMenu = (show: boolean) => {
     if (show && !disabled) open("menu");
     else setActive((old) => old?.view === "menu" ? null : old);
@@ -46,19 +60,23 @@ export function ComposerActions({
   const fileShortcut = useShortcutLabel("attachFiles");
   const enabled = !disabled && (!active || menu);
   const foreground = () => isSurfaceInForeground(COMPOSER_INPUT_SELECTOR);
-  useShortcut("attachFiles", attach, { enabled: enabled && !menu, claims: foreground });
+  useShortcut("attachFiles", () => chooseFiles(files.current), { enabled: enabled && !menu, claims: foreground });
   useShortcut("openComposerMenu", () => {
     restore.current = menu;
     toggleMenu(!menu);
   }, { enabled, claims: () => menu || foreground() });
 
-  const images = useMemo(() => ({
-    accepts: (item: LibraryItem) => !item.textOnly &&
-      IMAGE_TYPES.includes(libraryFileType(libraryFileName(item), item.contentType)),
-    maxBytes: MAX_IMAGE_BYTES,
+  const destination = useMemo(() => ({
+    maxBytes: (item: LibraryItem) => {
+      if (item.textOnly) return;
+      const name = libraryFileName(item);
+      const type = libraryFileType(name, item.contentType);
+      if (IMAGE_TYPES.includes(type)) return MAX_IMAGE_BYTES;
+      if (/^(audio|video)\//.test(type) && !isTextAttachmentName(name))
+        throw new Error(`${name}: Code accepts documents, text, code and images. Attach a transcript instead.`);
+    },
     add: async (file: File) => {
-      await draft.attach([file]);
-      const errors = draft.getSnapshot().attachmentErrors;
+      const errors = await draft.attach([file]);
       if (errors.length) throw new Error(errors.join(" "));
     },
   }), [draft]);
@@ -102,17 +120,17 @@ export function ComposerActions({
             restore.current = false;
           }}
         >
-          <DropdownMenuItem onSelect={() => { restore.current = true; attach(); }} title={IMAGE_LIMITS}>
-            <ImagePlus /> Attach images <DropdownMenuShortcut>{fileShortcut}</DropdownMenuShortcut>
+          <DropdownMenuItem onSelect={() => { restore.current = true; chooseFiles(images.current); }} title={IMAGE_LIMITS}>
+            <ImagePlus /> Attach images
           </DropdownMenuItem>
           <DropdownMenuItem
-            onSelect={() => { restore.current = true; fileDraft.current = draft; textFiles.current?.click(); }}
-            title="Insert UTF-8 text or source files into the prompt (64 KiB total)"
+            onSelect={() => { restore.current = true; chooseFiles(files.current); }}
+            title="Attach text, code, documents or images. The prompt and file text must fit in 64 KiB."
           >
-            <FileText /> Attach files <DropdownMenuShortcut>Text &amp; code</DropdownMenuShortcut>
+            <FileText /> Attach files <DropdownMenuShortcut>{fileShortcut}</DropdownMenuShortcut>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => open("library")} title={IMAGE_LIMITS}>
-            <Library /> Add from Library <DropdownMenuShortcut>Images</DropdownMenuShortcut>
+          <DropdownMenuItem onSelect={() => open("library")}>
+            <Library /> Add from Library
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => open("prompts")}>
             <BookOpen /> Saved prompts
@@ -123,18 +141,23 @@ export function ComposerActions({
         </DropdownMenuContent>}
       </DropdownMenu>
       <input
-        ref={textFiles}
+        ref={images}
+        type="file"
+        hidden
+        multiple
+        accept={IMAGE_TYPES.join(",")}
+        disabled={disabled}
+        aria-label="Image files"
+        onChange={(event) => attachPicked(event.currentTarget, true)}
+      />
+      <input
+        ref={files}
         type="file"
         hidden
         multiple
         disabled={disabled}
-        aria-label="Text and source files"
-        onChange={(event) => {
-          const files = Array.from(event.currentTarget.files ?? []);
-          event.currentTarget.value = "";
-          if (!disabled && fileDraft.current === draft) void draft.attachText(files);
-          fileDraft.current = null;
-        }}
+        aria-label="Attach files"
+        onChange={(event) => attachPicked(event.currentTarget, false)}
       />
       <PromptStorageDialog
         open={active?.view === "prompts"}
@@ -145,7 +168,7 @@ export function ComposerActions({
       />
       {active?.view === "library" && (
         <LibraryAttachmentTargetContext.Provider value={target}>
-          <LibraryAttachmentPicker onClose={close} images={images} onCloseAutoFocus={focusPrompt} />
+          <LibraryAttachmentPicker onClose={close} destination={destination} onCloseAutoFocus={focusPrompt} />
         </LibraryAttachmentTargetContext.Provider>
       )}
     </>

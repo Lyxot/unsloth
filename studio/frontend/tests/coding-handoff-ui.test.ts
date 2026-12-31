@@ -106,7 +106,7 @@ const runSession = {
 };
 const calls: unknown[][] = [];
 const draft = {
-  snapshot: { text: "", images: [] as unknown[], reading: [] as unknown[] },
+  snapshot: { text: "", images: [] as unknown[], documents: [] as unknown[], reading: [] as unknown[] },
   subscribe: () => () => {},
   getSnapshot: () => draft.snapshot,
 };
@@ -351,6 +351,12 @@ test("reply menu opens a read-first brief and hands off the reviewed text", asyn
   (target.props.onChange as (next: unknown) => void)(gguf);
   tree = view.rerender();
   assert.match(text(confirm().props.children), /Hand off to Inkling-2-Mini$/);
+  draft.snapshot.documents.push({ filename: "current.md" });
+  tree = view.rerender();
+  assert.equal(confirm().props.disabled, true);
+  draft.snapshot.documents.pop();
+  tree = view.rerender();
+  assert.equal(confirm().props.disabled, false);
 
   (find(tree, (element) => element.props["data-testid"] === "coding-handoff-edit").props
     .onClick as () => void)();

@@ -3,12 +3,6 @@
 
 import { COMPOSER_SURFACE, useSurfaceRef } from "@/lib/surface-registry";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { useNativeFileDrop } from "@/features/native-intents";
 import { ComposerPrimitive, useComposerRuntime } from "@assistant-ui/react";
 import { flushResourcesSync } from "@assistant-ui/tap";
@@ -21,7 +15,6 @@ import {
   LoaderCircle,
   Sparkles,
   Square,
-  X,
 } from "lucide-react";
 import { ComposerFeedbackHost } from "./coding-layout-context";
 import { InlineFeedback } from "./inline-feedback";
@@ -42,12 +35,11 @@ import {
   type CodingInputDraft,
   type CodingSkill,
   type CodingSubagent,
-  type DraftImage,
   type FollowUpDelivery,
   IMAGE_LIMITS,
-  IMAGE_TYPES,
   PROMPT_LIMIT,
   promptTooLong,
+  promptWithFiles,
 } from "./input";
 import { InlineMention } from "./inline-mention";
 import { type CompletionItem, CompletionList, mentionOptionId } from "./mention-list";
@@ -75,6 +67,7 @@ import type { GoalDraftValues } from "./goal";
 import { GoalDraftChips, LandingGoalDraft, openGoalDraft } from "./goal-draft";
 import { composerToolbarChips } from "./composer-toolbar";
 import { ComposerActions } from "./composer-actions";
+import { CodingAttachments } from "./composer-attachments";
 import { submitCodingDraft } from "./run-runtime";
 import {
   type CodingRun,
@@ -94,10 +87,6 @@ function SendArrow() {
   );
 }
 
-const megabytes = (bytes: number) =>
-  bytes >= 1024 * 1024
-    ? `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
-    : `${Math.max(1, Math.round(bytes / 1024))} KiB`;
 interface Catalog {
   skills: CodingSkill[];
   subagents: CodingSubagent[];
@@ -206,7 +195,6 @@ export function CodingComposer({
   const input = inputRef;
   const composerSurfaceRef = useSurfaceRef(COMPOSER_SURFACE, input);
   const mirror = useRef<HTMLDivElement>(null);
-  const files = useRef<HTMLInputElement>(null);
   const model = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
   const [catalog, setCatalog] = useState<Catalog>({
     skills: [],
@@ -231,7 +219,6 @@ export function CodingComposer({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [feedbackHost, setFeedbackHost] = useState<HTMLDivElement | null>(null);
   const [mentionError, setMentionError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<DraftImage | null>(null);
   const connected = state?.connection === "connected";
   const landing = Boolean(onStart);
   const scale = useUiSpaceScale();
@@ -294,7 +281,10 @@ export function CodingComposer({
   // The first message typed before the conversation existed is sent exactly
   // once, through the ordinary Send path, when this owner can accept it.
   const autoSent = useRef(false);
-  const tooLong = promptTooLong(model.text);
+  const prompt = promptWithFiles(model.text, model.documents);
+  const tooLong = promptTooLong(prompt);
+  const hasPrompt = Boolean(prompt.trim());
+  const documentOnly = hasPrompt && !model.text.trim();
   useEffect(() => {
     if (!autoSend || autoSent.current || !connected) return;
     // A native model change can arrive between rendering the new chat and
@@ -317,7 +307,12 @@ export function CodingComposer({
     if (sendBlocked || model.reading.length) return;
     autoSent.current = true;
     onAutoSent?.();
-    if (composer.getState().text.trim()) composer.send();
+    const text = composer.getState().text;
+    if (text.trim()) composer.send();
+    else if (run && draft.getSnapshot().documents.length) {
+      void submitCodingDraft(run, text, draft);
+      composer.setText("");
+    }
   }, [
     autoSend,
     autoSendTarget,
@@ -326,6 +321,7 @@ export function CodingComposer({
     connected,
     sendBlocked,
     model.reading.length,
+    draft,
     tooLong,
     composer,
     onAutoSent,
@@ -602,26 +598,20 @@ export function CodingComposer({
         openAt(query);
     }
   };
-  const followUp = (delivery: FollowUpDelivery) => {
+  // assistant-ui cannot submit an empty editor. Code documents supply their own text.
+  const submit = (delivery?: FollowUpDelivery) => {
     const text = input.current?.value ?? composer.getState().text;
-    if (!run || !text.trim() || blocked) return;
+    const current = draft.getSnapshot();
+    if (!run || blocked || current.reading.length || (!text.trim() && !current.documents.length)) return;
     void submitCodingDraft(run, text, draft, delivery);
     commitText("", 0);
   };
-  const followUps = useFollowUpDelivery();
-  const attach = (selected: File[]) => {
-    void draft.attach(selected);
+  const startOrSubmit = () => {
+    if (blocked || starting || pendingFirstSend || !hasPrompt || draft.getSnapshot().reading.length) return;
+    if (landing) onStart?.();
+    else submit();
   };
-  // Web drops and the desktop app's native drops land in the same draft.
-  const {
-    ref: dropRef,
-    dragging,
-    dragHandlers,
-  } = useNativeFileDrop({
-    onFiles: attach,
-    accept: ".png,.jpg,.jpeg,.webp,.gif",
-    disabled: !canEdit,
-  });
+  const followUps = useFollowUpDelivery();
   const blocked = sendBlocked ?? (model.reading.length
     ? "Wait for attached files to finish reading."
     : tooLong ? PROMPT_LIMIT : null);
@@ -630,6 +620,11 @@ export function CodingComposer({
   const decision = state ? composerDecision(state) : null;
   const ownsInput = decisionOwnsInput(decision) || (landing && landingGoal);
   const actionsDisabled = !canEdit || ownsInput || starting || pendingFirstSend;
+  const { ref: dropRef, dragging, dragHandlers } = useNativeFileDrop({
+    onFiles: (files) => void draft.attach(files),
+    onPendingFiles: (drop) => void draft.attach(drop),
+    disabled: actionsDisabled,
+  });
   useLayoutEffect(() => {
     if (menu && actionsDisabled) close();
   });
@@ -648,7 +643,7 @@ export function CodingComposer({
       aria-label="Code composer"
       onSubmit={(event) => {
         // An open question never submits the prompt form (Enter or a button).
-        if (blocked || landing || ownsInput) event.preventDefault();
+        if (blocked || landing || ownsInput || documentOnly || draft.getSnapshot().reading.length) event.preventDefault();
       }}
     >
       {menu && (
@@ -737,66 +732,7 @@ export function CodingComposer({
             onReleaseFocus={resumePrompt}
           />
         )}
-        {(model.images.length > 0 ||
-          model.reading.length > 0) && (
-          <div className="mx-1 mb-1 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
-            {model.images.length > 0 && (
-              <ul aria-label="Attached images" className="contents">
-                {model.images.map((image) => (
-                  <li
-                    key={image.id}
-                    className="flex min-w-0 max-w-full items-center gap-1 rounded-xl bg-muted/70 p-1 pr-1.5 dark:bg-accent"
-                  >
-                    <button
-                      type="button"
-                      className="flex min-w-0 items-center gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      aria-label={`Inspect ${image.filename}`}
-                      onClick={() => setPreview(image)}
-                    >
-                      <img
-                        src={`data:${image.mime_type};base64,${image.data}`}
-                        alt=""
-                        className="size-8 shrink-0 rounded-lg object-cover"
-                      />
-                      <span className="min-w-0">
-                        <span className="block max-w-36 truncate text-xs">
-                          {image.filename}
-                        </span>
-                        <span className="block text-ui-11 text-muted-foreground">
-                          {megabytes(image.bytes)}
-                        </span>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="shrink-0 rounded-full p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-                      aria-label={`Remove ${image.filename}`}
-                      disabled={!canEdit}
-                      onClick={() => {
-                        draft.removeImage(image.id);
-                        focus();
-                      }}
-                    >
-                      <X className="size-3" aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {model.reading.map((item) => (
-              <output
-                key={item.id}
-                className="flex items-center gap-2 rounded-xl bg-muted/70 px-2.5 py-2 text-xs dark:bg-accent"
-              >
-                <LoaderCircle
-                  className="size-3.5 animate-spin"
-                  aria-hidden="true"
-                />
-                Reading {item.filename}
-              </output>
-            ))}
-          </div>
-        )}
+        <CodingAttachments draft={draft} model={model} disabled={actionsDisabled} focus={focus} />
         <div
           className="unsloth-composer-line"
           data-expanded="true"
@@ -946,17 +882,17 @@ export function CodingComposer({
                   }
                 }
                 if (event.key === "Enter" && !event.shiftKey) {
-                  if (blocked) event.preventDefault();
+                  if (blocked || draft.getSnapshot().reading.length) event.preventDefault();
                   else if (busy) {
                     event.preventDefault();
-                    followUp(
+                    submit(
                       event.metaKey || event.ctrlKey
                         ? followUps.opposite
                         : followUps.delivery,
                     );
-                  } else if (landing) {
+                  } else if (landing || documentOnly) {
                     event.preventDefault();
-                    if (!starting && model.text.trim()) onStart?.();
+                    startOrSubmit();
                   }
                 }
               }}
@@ -964,7 +900,7 @@ export function CodingComposer({
                 const selected = Array.from(event.clipboardData.files);
                 if (selected.length) {
                   event.preventDefault();
-                  if (canEdit) attach(selected);
+                  if (!actionsDisabled) void draft.attach(selected);
                 }
               }}
             />
@@ -976,7 +912,6 @@ export function CodingComposer({
                 disabled={actionsDisabled}
                 canMention={Boolean(conversationId && connected)}
                 input={input}
-                attach={() => files.current?.click()}
                 commitText={commitText}
                 mention={() => {
                   const node = input.current;
@@ -1040,7 +975,7 @@ export function CodingComposer({
                     />
                   )}
                 </Button>
-                {!ownsInput && model.text.trim() && (
+                {!ownsInput && hasPrompt && (
                   <Button
                     type="button"
                     size="icon"
@@ -1051,23 +986,23 @@ export function CodingComposer({
                     data-follow-up={followUps.delivery}
                     variant="primary"
                     className="aui-composer-send size-9 shrink-0 rounded-full"
-                    onClick={() => followUp(followUps.delivery)}
+                    onClick={() => submit(followUps.delivery)}
                   >
                     <SendArrow />
                   </Button>
                 )}
               </>
-            ) : ownsInput ? null : landing ? (
+            ) : ownsInput ? null : landing || documentOnly ? (
               <Button
                 type="button"
                 size="icon"
                 aria-label="Send"
                 title={blocked ?? "Send (Enter)"}
-                disabled={Boolean(blocked) || starting || !model.text.trim()}
+                disabled={Boolean(blocked) || starting || pendingFirstSend || !hasPrompt}
                 aria-describedby="coding-send-explanation"
                 variant="primary"
                 className="aui-composer-send ml-1.5 size-9 shrink-0 rounded-full"
-                onClick={() => onStart?.()}
+                onClick={startOrSubmit}
               >
                 {starting ? (
                   <LoaderCircle
@@ -1098,21 +1033,6 @@ export function CodingComposer({
             <span ref={setActionSlot} className="contents" />
           </div>
         </div>
-        <input
-          ref={files}
-          type="file"
-          accept={IMAGE_TYPES.join(",")}
-          multiple={true}
-          className="sr-only"
-          tabIndex={-1}
-          aria-label="Image files"
-          disabled={!canEdit}
-          onChange={(event) => {
-            const selected = Array.from(event.currentTarget.files ?? []);
-            event.currentTarget.value = "";
-            if (selected.length) attach(selected);
-          }}
-        />
         <p id="coding-image-support" className="sr-only">
           {IMAGE_LIMITS}. The model must support images.
         </p>
@@ -1126,29 +1046,6 @@ export function CodingComposer({
         </p>
       </div>
       {footer}
-      <Dialog
-        open={Boolean(preview)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPreview(null);
-            focus();
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogTitle className="break-all pr-5">
-            {preview?.filename}
-          </DialogTitle>
-          <DialogDescription>Attachment preview</DialogDescription>
-          {preview && (
-            <img
-              src={`data:${preview.mime_type};base64,${preview.data}`}
-              alt={preview.filename}
-              className="max-h-[60dvh] w-full object-contain"
-            />
-          )}
-        </DialogContent>
-      </Dialog>
     </ComposerPrimitive.Root>
   );
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
-import { isTextAttachmentName } from "../chat/text-attachment-accept.ts";
+import { AUTH_SESSION_CLEARED_EVENT } from "../auth/session-events.ts";
+import { libraryFileType } from "../library/file-name.ts";
 import { createRequestId } from "../../lib/request-id.ts";
 
 /** Browser feedback bounds. Studio and the plugin validate independently. */
@@ -10,22 +11,21 @@ export const PROMPT_LIMIT = "The prompt must fit in 64 KiB of UTF-8 text. Shorte
 export const promptTooLong = (text: string) =>
   text.length > MAX_PROMPT_BYTES / 3 && new TextEncoder().encode(text).length > MAX_PROMPT_BYTES;
 
-async function textBlock(file: File): Promise<string> {
-  const name = file.name.replace(/[\r\n`]/g, "_");
-  if (!file.type.startsWith("text/") && !isTextAttachmentName(name))
-    throw new Error(`${name}: choose a text or source file.`);
-  const buffer = await file.arrayBuffer();
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
-  } catch {
-    throw new Error(`${name}: save this file as UTF-8 text first.`);
-  }
-  text = text.replace(/\r\n?/g, "\n");
+function documentText(filename: string, text: string) {
+  if (promptTooLong(text)) throw new Error(`${filename}: ${PROMPT_LIMIT}`);
   if (!text.trim() || /[\x00-\x08\x0b\x0e-\x1f]/.test(text))
-    throw new Error(`${name}: choose a nonempty UTF-8 text file.`);
-  const fence = "`".repeat(Math.max(3, ...(text.match(/`{3,}/g) ?? []).map((run) => run.length + 1)));
-  return `File: ${name}\n${fence}\n${text}${text.endsWith("\n") ? "" : "\n"}${fence}`;
+    throw new Error(`${filename}: choose a file containing readable text.`);
+  return text.replace(/\r\n?/g, "\n");
+}
+
+export function promptWithFiles(prompt: string, documents: DraftDocument[]) {
+  if (!documents.length || prompt.trimStart().startsWith("/")) return prompt;
+  const blocks = documents.map(({ filename, text }) => {
+    const name = filename.replace(/[\r\n`]/g, "_");
+    const fence = "`".repeat(Math.max(3, ...(text.match(/`{3,}/g) ?? []).map((run) => run.length + 1)));
+    return `File: ${name}\n${fence}\n${text}${text.endsWith("\n") ? "" : "\n"}${fence}`;
+  });
+  return [prompt, ...blocks].filter(Boolean).join("\n\n");
 }
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -137,17 +137,53 @@ export interface DraftImage extends CodingImage {
   id: string;
   filename: string;
   bytes: number;
+  order?: number;
 }
+export interface DraftDocument {
+  id: string;
+  filename: string;
+  type: string;
+  order: number;
+  text: string;
+}
+type OrderedFile = { file: File; order: number };
+
+async function readDocuments(files: OrderedFile[], controller: AbortController) {
+  const cancel = () => controller.abort();
+  globalThis.addEventListener?.(AUTH_SESSION_CLEARED_EVENT, cancel);
+  try {
+    const { readCodingDocument } = await import("./document-input.ts");
+    const documents: DraftDocument[] = [];
+    for (const { file, order } of files) {
+      controller.signal.throwIfAborted();
+      const text = await readCodingDocument(file, controller.signal);
+      documents.push({
+        id: createRequestId(),
+        filename: file.name,
+        type: file.type,
+        order,
+        text: documentText(file.name, text),
+      });
+    }
+    controller.signal.throwIfAborted();
+    return documents;
+  } finally {
+    globalThis.removeEventListener?.(AUTH_SESSION_CLEARED_EVENT, cancel);
+  }
+}
+
 export interface ReadingAttachment {
-  textFile?: boolean;
+  controller?: AbortController;
   id: string;
   filename: string;
   bytes: number;
+  order: number;
 }
 export interface InputDraft {
   text: string;
   mentions: DraftMention[];
   images: DraftImage[];
+  documents: DraftDocument[];
   /** Attachments still being read; Send waits until every one settles. */
   reading: ReadingAttachment[];
   /** Why the latest attachments were refused or failed to read. */
@@ -286,13 +322,15 @@ function boundedImages(images: DraftImage[]) {
 }
 
 /** Tracks input associations only; assistant-ui retains ownership of the text
- * field. Image reads belong to the draft that started them: a draft taken over
+ * field. File reads belong to the draft that started them: a draft taken over
  * by a created conversation brings them along, an abandoned one keeps them. */
 export function createInputDraft() {
+  let nextOrder = 0;
   let state: InputDraft = {
     text: "",
     mentions: [],
     images: [],
+    documents: [],
     reading: [],
     attachmentErrors: [],
   };
@@ -300,6 +338,10 @@ export function createInputDraft() {
   const publish = (next: InputDraft, insertedText?: string) => {
     state = next;
     for (const listener of listeners) listener(insertedText);
+  };
+  const cancelReads = () => {
+    for (const item of state.reading) item.controller?.abort();
+    return state.reading.filter((item) => !item.controller);
   };
   return {
     getSnapshot: () => state,
@@ -389,83 +431,111 @@ export function createInputDraft() {
         images: boundedImages([...state.images, ...images]),
       });
     },
-    async attachText(files: File[]) {
-      if (!files.length) return;
-      const bytes = files.reduce((sum, file) => sum + file.size, 0);
-      if (bytes > MAX_PROMPT_BYTES || files.length > 16) {
-        publish({ ...state, attachmentErrors: [files.length > 16 ? "Choose at most 16 files at a time." : PROMPT_LIMIT] });
-        return;
-      }
-      const reading = { id: createRequestId(), filename: files[0].name, bytes, textFile: true };
-      publish({ ...state, reading: [...state.reading, reading], attachmentErrors: [] });
-      try {
-        const blocks = await Promise.all(files.map(textBlock));
-        if (!state.reading.includes(reading)) return;
-        const text = [state.text, ...blocks].filter(Boolean).join("\n\n");
-        if (promptTooLong(text)) throw new Error(PROMPT_LIMIT);
-        if (text.trimStart().startsWith("/"))
-          throw new Error("Start a regular prompt to attach text files outside a slash command.");
-        publish({ ...state, text }, text);
-      } catch (error) {
-        if (!state.reading.includes(reading)) return;
-        const message = error instanceof Error ? error.message : "Could not read the selected files.";
-        publish({ ...state, attachmentErrors: [...state.attachmentErrors, message] });
-      } finally {
-        publish({ ...state, reading: state.reading.filter((item) => item !== reading) });
-      }
-    },
-    /** Read and attach images. Count/size feedback comes before any read;
-     * each accepted file is read on its own while typing continues. */
     async attach(
-      files: File[],
-      read: (file: File) => Promise<DraftImage> = readCodingImage,
+      files: File[] | { names: string[]; files: Promise<File[]> },
+      { imagesOnly = false, readImage = readCodingImage } = {},
     ) {
-      const plan = planImageAttachments(state.images, state.reading.filter((item) => !item.textFile), files);
-      const entries = plan.accepted.map((file) => ({
-        file,
-        reading: {
-          id: createRequestId(),
-          filename: file.name,
-          bytes: file.size,
-        },
+      let order = nextOrder;
+      let drop: ReadingAttachment | undefined;
+      if (Array.isArray(files)) {
+        if (!files.length) return [];
+        nextOrder += files.length;
+      } else {
+        nextOrder += files.names.length;
+        const controller = new AbortController();
+        drop = { id: createRequestId(), filename: files.names.join(", "), bytes: 0, order, controller };
+        publish({ ...state, reading: [...state.reading, drop], attachmentErrors: [] });
+        const cancel = () => controller.abort();
+        globalThis.addEventListener?.(AUTH_SESSION_CLEARED_EVENT, cancel);
+        try {
+          files = await files.files;
+        } finally {
+          globalThis.removeEventListener?.(AUTH_SESSION_CLEARED_EVENT, cancel);
+        }
+        if (!state.reading.includes(drop)) return [];
+        if (controller.signal.aborted) files = [];
+      }
+      const documents: OrderedFile[] = [];
+      const images: (FileLike & OrderedFile)[] = [];
+      for (const file of files) {
+        const type = libraryFileType(file.name, file.type);
+        if (imagesOnly || IMAGE_TYPES.includes(type))
+          images.push({ file, order, type, name: file.name, size: file.size });
+        else documents.push({ file, order });
+        order++;
+      }
+      const pending = state.reading.filter((item) => !item.controller);
+      const { accepted, errors } = planImageAttachments(state.images, pending, images);
+      const entries = accepted.map(({ file, type, order }) => ({
+        file: type === file.type ? file : new File([file], file.name, { type }),
+        reading: { id: createRequestId(), filename: file.name, bytes: file.size, order },
       }));
+      if (documents.length > 16) {
+        errors.push("Choose at most 16 files at a time.");
+        documents.length = 0;
+      }
+      const selection = documents.length ? {
+        id: createRequestId(), filename: documents.map(({ file }) => file.name).join(", "),
+        bytes: 0, order: documents[0].order, controller: new AbortController(),
+      } : null;
       publish({
         ...state,
-        reading: [...state.reading, ...entries.map((entry) => entry.reading)],
-        attachmentErrors: plan.errors,
+        reading: [
+          ...state.reading.filter((item) => item !== drop),
+          ...entries.map((entry) => entry.reading),
+          ...(selection ? [selection] : []),
+        ],
+        attachmentErrors: [...errors],
       });
-      await Promise.all(
-        entries.map(async ({ file, reading }) => {
-          let error: string | null = null;
-          let images = state.images;
-          try {
-            const image = await read(file);
-            images = boundedImages([...state.images, image]);
-          } catch (reason) {
-            error =
-              reason instanceof Error
-                ? reason.message
-                : `${reading.filename}: image attachment failed.`;
+      const settle = async (
+        reading: ReadingAttachment,
+        read: () => Promise<DraftImage | DraftDocument[]>,
+      ) => {
+        let next: InputDraft;
+        try {
+          const added = await read();
+          if (!state.reading.includes(reading)) return;
+          if (Array.isArray(added)) {
+            const all = [...state.documents, ...added].sort((a, b) => a.order - b.order);
+            if (promptTooLong(promptWithFiles(state.text, all))) throw new Error(PROMPT_LIMIT);
+            if (state.text.trimStart().startsWith("/"))
+              throw new Error("Start a regular prompt to attach files outside a slash command.");
+            next = { ...state, documents: all };
+          } else {
+            const images = boundedImages([...state.images, { ...added, order: reading.order }]);
+            next = { ...state, images: images.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) };
           }
-          publish({
-            ...state,
-            images: error ? state.images : images,
-            reading: state.reading.filter((item) => item.id !== reading.id),
-            attachmentErrors: error
-              ? [...state.attachmentErrors, error]
-              : state.attachmentErrors,
-          });
-        }),
-      );
+        } catch (cause) {
+          if (!state.reading.includes(reading)) return;
+          const error = cause instanceof Error ? cause.message : `${reading.filename}: could not read the file.`;
+          errors.push(error);
+          next = { ...state, attachmentErrors: [...state.attachmentErrors, error] };
+        }
+        publish({ ...next, reading: state.reading.filter((item) => item !== reading) });
+      };
+      const reads = entries.map(({ file, reading }) => settle(reading, () => readImage(file)));
+      if (selection) reads.push(settle(selection, () => readDocuments(documents, selection.controller)));
+      await Promise.all(reads);
+      return errors;
+    },
+    editDocument(id: string, value: string) {
+      const documents = state.documents.map((item) => item.id === id
+        ? { ...item, text: documentText(item.filename, value) }
+        : item);
+      if (promptTooLong(promptWithFiles(state.text, documents))) throw new Error(PROMPT_LIMIT);
+      publish({ ...state, documents });
+    },
+    removeAttachment(id: string) {
+      state.reading.find((item) => item.id === id)?.controller?.abort();
+      publish({
+        ...state,
+        documents: state.documents.filter((item) => item.id !== id),
+        images: state.images.filter((item) => item.id !== id),
+        reading: state.reading.filter((item) => item.id !== id),
+      });
     },
     dismissAttachmentErrors() {
       publish({ ...state, attachmentErrors: [] });
-    },
-    removeImage(id: string) {
-      publish({
-        ...state,
-        images: state.images.filter((image) => image.id !== id),
-      });
     },
     input(text: string): CodingInputExtras {
       const mentions = editMentions(state.text, text, state.mentions);
@@ -483,7 +553,7 @@ export function createInputDraft() {
     },
     /** Only image reads carry over to a replacement prompt. */
     clear() {
-      publish({ ...state, text: "", mentions: [], images: [], reading: state.reading.filter((item) => !item.textFile) });
+      publish({ ...state, text: "", mentions: [], images: [], documents: [], reading: cancelReads() });
     },
     restore(input: CodingInput) {
       const decoder = new TextDecoder();
@@ -496,7 +566,8 @@ export function createInputDraft() {
       publish({
         ...state,
         text: input.text,
-        reading: state.reading.filter((item) => !item.textFile),
+        documents: [],
+        reading: cancelReads(),
         mentions: [
           ...(input.skill_mentions ?? []).map(
             (mention): DraftMention => ({

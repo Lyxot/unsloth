@@ -119,7 +119,7 @@ function HandoffDialog({
   const briefError = handoffContextError(brief);
   const unavailable =
     handoffBlockedReason(state, Boolean(native?.info.cwd)) ??
-    (draft.text.trim() || draft.images.length || draft.reading.length
+    (draft.text.trim() || draft.images.length || draft.documents.length || draft.reading.length
       ? "Send or clear your composer draft before handing off."
       : null);
   const blocked =

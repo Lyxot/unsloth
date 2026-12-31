@@ -3,7 +3,7 @@
 
 import type { PermissionMode } from "../chat/stores/chat-runtime-store";
 import { parseCodingCommand } from "./command-types.ts";
-import { type CodingInputDraft, createInputDraft } from "./input.ts";
+import { type CodingInputDraft, createInputDraft, promptWithFiles } from "./input.ts";
 import type { PermissionChange } from "./run-types.ts";
 import type { GoalDraftValues } from "./goal.ts";
 import { handoffBlockedReason, handoffContextError } from "./model-handoff.ts";
@@ -51,7 +51,7 @@ export interface CodingSessionState {
     id: string | null;
     inspected: boolean;
   } | null;
-  /** The composer draft of the current view: text, selected mentions, images.
+  /** The composer draft of the current view: text, selected mentions, files.
    * A conversation created from the landing takes the landing's draft over as
    * it is when the create lands. Every other opening, and New, starts a fresh one. */
   draft: CodingInputDraft;
@@ -164,13 +164,13 @@ export function createCodingSession(
     for (const listener of listeners) listener();
   };
 
-  // Keep the draft itself, so pending image reads finish in their own chat.
+  // Keep the draft itself, so pending file reads finish in their own chat.
   // Never copy image bytes into the catalog, browser storage or a new chat.
   const drafts = new Map<string, CodingInputDraft>();
   const landingKey = (cwd: string | null) => `new:${cwd ?? ""}`;
   const hasInput = () => {
-    const { text, images, reading } = state.draft.getSnapshot();
-    return Boolean(text || images.length || reading.length);
+    const { text, images, documents, reading } = state.draft.getSnapshot();
+    return Boolean(text || images.length || documents.length || reading.length);
   };
   function switchDraft(next: string) {
     const currentKey = state.active ? `chat:${state.active.id}` : landingKey(state.project);
@@ -427,9 +427,11 @@ export function createCodingSession(
       if (kind === "create") remember(PROJECT_KEY, active.cwd);
       const draft = fromLanding ? state.draft : switchDraft(`chat:${active.id}`);
       if (firstMessage) draft.syncText(firstMessage);
+      const { text, documents } = draft.getSnapshot();
+      const prompt = promptWithFiles(text, documents);
       const named =
         kind === "create"
-          ? (title ?? (fromLanding ? promptTitle(draft.getSnapshot().text) : null))
+          ? (title ?? (fromLanding ? promptTitle(prompt) : null))
           : null;
       const left = state.active?.id;
       if (left && left !== active.id) void changeMeta(left, { seen: true }, false);
@@ -442,7 +444,7 @@ export function createCodingSession(
         reopened: kind === "open",
         draft,
         autoSendTarget: target,
-        autoSend: kind === "create" && !goal && !permissionError && Boolean(draft.getSnapshot().text.trim()),
+        autoSend: kind === "create" && !goal && !permissionError && Boolean(prompt.trim()),
         carriedGoal: goal && { values: goal, start: !permissionError },
         terminalMode: "auto",
         askBeforeEdits: false,
@@ -499,7 +501,7 @@ export function createCodingSession(
     const blocked = handoffBlockedReason(source, active.cwd !== null);
     if (blocked) return reject(blocked);
     const draft = state.draft.getSnapshot();
-    if (draft.text || draft.images.length || draft.reading.length)
+    if (draft.text || draft.images.length || draft.documents.length || draft.reading.length)
       return reject("Send or clear your current draft before handing off.");
     // A plan may start its fresh chat on the same model; a brief exists to change models.
     const configuration = native.configuration;

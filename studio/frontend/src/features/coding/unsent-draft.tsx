@@ -13,7 +13,7 @@ export function CodingUnsentDraft({
   onRestore: () => void;
 }) {
   const current = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
-  const occupied = Boolean(current.text || current.images.length || current.reading.length);
+  const occupied = Boolean(current.text || current.images.length || current.documents.length || current.reading.length);
   return (
     <div className="ml-auto w-fit max-w-[85%] text-right" data-testid="coding-input-recovery">
       <textarea
