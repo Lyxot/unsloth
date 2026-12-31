@@ -156,6 +156,8 @@ export function createCodingRun(
     onRuntimeLost?: () => void;
     disabledProviders?: () => readonly { id: string }[];
     projectTerminal?: boolean;
+    overlapAllowed?: (cwd: string) => boolean;
+    rememberOverlap?: (cwd: string) => void;
   } = {},
 ) {
   const pendingStore = pendingSubmissionStore(
@@ -2078,13 +2080,14 @@ export function createCodingRun(
         return false; // Reconnect/detach invalidated preflight, not permission to send.
       }
       update({ submitting: false });
-      if (overlap.conversations.length) {
+      const confirmed = options.overlapAllowed?.(overlap.cwd) === true;
+      if (overlap.conversations.length && !confirmed) {
         update({ overlapWarning: { key, ...input, route, overlap } });
         return false;
       }
-      return await submit(input, key, false, shown, route);
+      return await submit(input, key, confirmed, shown, route);
     },
-    async continueOverlap() {
+    async continueOverlap(remember = false) {
       const warning = state.overlapWarning;
       if (
         !warning ||
@@ -2102,7 +2105,8 @@ export function createCodingRun(
         state.storageError
       )
         return false;
-      const { key, overlap: _overlap, route, ...input } = warning;
+      const { key, overlap, route, ...input } = warning;
+      if (remember) options.rememberOverlap?.(overlap.cwd);
       update({ overlapWarning: null });
       return await submit(input, key, true, undefined, route);
     },

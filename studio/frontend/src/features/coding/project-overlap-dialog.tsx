@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import { useState } from "react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DisclosureSummary } from "@/components/context-summary";
 import {
   AlertDialog,
@@ -24,18 +26,23 @@ export function ProjectOverlapDialog({
 }: {
   overlap: ProjectOverlap | null;
   disabled: boolean;
-  onContinue: () => void;
+  onContinue: (remember: boolean) => void;
   onCancel: () => void;
   onCloseFocus: () => void;
 }) {
+  const [remember, setRemember] = useState(false);
   return (
     <AlertDialog
       open={Boolean(overlap)}
       onOpenChange={(open) => {
-        if (!open) onCancel();
+        if (!open) {
+          setRemember(false);
+          onCancel();
+        }
       }}
     >
       <AlertDialogContent
+        className="max-h-[90dvh] overflow-y-auto"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           onCloseFocus();
@@ -72,6 +79,10 @@ export function ProjectOverlapDialog({
             Studio doesn't lock the folder, so both chats can change the same
             files.
           </p>
+          <label className="flex cursor-pointer items-center gap-2">
+            <Checkbox checked={remember} onCheckedChange={(value) => setRemember(value === true)} />
+            Don’t warn again for this project in this browser
+          </label>
           {disabled && (
             <output className="block">
               Wait for the chat to connect before continuing. You can cancel
@@ -83,7 +94,7 @@ export function ProjectOverlapDialog({
           <AlertDialogCancel onClick={onCancel}>
             Cancel prompt
           </AlertDialogCancel>
-          <AlertDialogAction disabled={disabled} onClick={onContinue}>
+          <AlertDialogAction disabled={disabled} onClick={() => onContinue(remember)}>
             Continue anyway
           </AlertDialogAction>
         </AlertDialogFooter>

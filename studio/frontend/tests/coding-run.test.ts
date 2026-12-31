@@ -52,11 +52,14 @@ const native = (active: string | null = null): NativeState => ({
   action_disabled_reason: null,
   user_requests: [],
 });
+import { OVERLAP_KEY, overlapAllowed, readOverlap, updateOverlap } from "../src/features/coding/project-overlap-prefs.ts";
+
 function harness(
   storage: SubmissionStorage = memorySubmissionStorage(),
   reconnectDelay?: (attempt: number) => number,
   disabledProviders?: () => readonly { id: string }[],
   permissions?: RunApi["permissions"],
+  preferences = memorySubmissionStorage(),
 ) {
   let deliver!: (value: unknown) => Promise<void>;
   let connection: AbortSignal | null = null;
@@ -143,6 +146,8 @@ function harness(
     imageStorage: () => images,
     reconnectDelay,
     disabledProviders,
+    overlapAllowed: (cwd) => overlapAllowed(cwd, preferences),
+    rememberOverlap: (cwd) => updateOverlap(cwd, preferences),
   });
   run.connect();
   const event = (event: unknown) =>
@@ -3023,6 +3028,39 @@ test("canonical overlap warning precedes prompt submission and durable pending i
   assert.deepEqual(h.submissions, []);
   assert.deepEqual(h.cancellations, []);
   h.run.detach();
+});
+
+test("project warnings remember only confirmed folders and honor fresh defaults", async () => {
+  const memory = memorySubmissionStorage();
+  const open = async () => {
+    const h = harness(undefined, undefined, undefined, undefined, memory);
+    h.api.checkOverlap = async () => overlap;
+    await h.start();
+    await h.run.send("draft");
+    return h;
+  };
+  const once = await open();
+  await once.run.continueOverlap();
+  assert.equal(memory.getItem(OVERLAP_KEY), null);
+  once.run.detach();
+  const first = await open();
+  await first.run.continueOverlap(true);
+  assert.deepEqual(readOverlap(memory), { warn: true, projects: [overlap.cwd] });
+  first.run.detach();
+  updateOverlap("/second", memory);
+  assert.equal(overlapAllowed("/second", memory), true);
+  assert.equal(overlapAllowed("/second/nested", memory), false);
+  const next = await open();
+  assert.equal(next.run.getSnapshot().overlapWarning, null);
+  assert.deepEqual(next.submissions, [{ id: "conversation", key: "key", text: "draft", overlapConfirmed: true }]);
+  next.run.detach();
+  updateOverlap({ projects: [] }, memory);
+  assert.equal(overlapAllowed(overlap.cwd, memory), false);
+  updateOverlap({ warn: false }, memory);
+  assert.equal(overlapAllowed("/new", memory), true);
+  memory.setItem(OVERLAP_KEY, JSON.stringify({ warn: false, projects: [3] }));
+  assert.equal(overlapAllowed("/new", memory), false);
+  assert.equal(updateOverlap("/lost", null), false);
 });
 
 test("explicit overlap continuation submits the same warned text/key once, without an optimistic transcript", async () => {

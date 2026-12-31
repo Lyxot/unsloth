@@ -381,8 +381,10 @@ Cancel, traps keyboard focus, supports Escape cancellation, and offers explicit
 Continue anyway. Cancelling retains a known-unsent in-memory draft and never sends
 Stop to another owner. The prompt-side native guard closes races after preflight;
 its rejection opens the same warning while clearing definitively rejected pending
-delivery. Only explicit continuation supplies `overlap_confirmed: true` for this
-submission; no remembered project permission or durable authority is created.
+delivery. Continue anyway supplies `overlap_confirmed: true` for this submission.
+Checking the box when continuing remembers the exact folder in this browser.
+Workspace settings can clear the exceptions or turn warnings off across projects.
+Both preferences confirm overlap at preflight. Neither changes command approvals.
 Already accepted key retries remain native deduplication and do not run a fresh
 preflight or acquire new authority. Failed/superseded preflight sends nothing.
 
