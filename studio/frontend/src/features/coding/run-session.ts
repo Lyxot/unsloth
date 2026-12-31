@@ -76,6 +76,7 @@ export interface QuestionAnswerForm {
 }
 export interface CodingRunState {
   connection: "loading" | "connected" | "disconnected";
+  subagentAvailability?: "available" | "off" | "error";
   native: NativeState | null;
   rows: CodingRow[];
   older: boolean;
@@ -1677,6 +1678,8 @@ export function createCodingRun(
     backgroundTerminals: createBackgroundTerminals(id, api),
     getSnapshot: () => state,
     subscribe: notifications.subscribe,
+    setSubagentAvailability: (subagentAvailability: CodingRunState["subagentAvailability"]) =>
+      update({ subagentAvailability }),
     connect,
     requireRuntimeReopen,
     async continueInterruptedWork() {

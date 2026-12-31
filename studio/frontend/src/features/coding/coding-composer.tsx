@@ -326,6 +326,11 @@ export function CodingComposer({
       discoverCodingSubagents(conversationId, abort.signal),
     ]).then(([skills, subagents]) => {
       if (abort.signal.aborted) return;
+      run?.setSubagentAvailability(
+        subagents.status === "rejected"
+          ? "error"
+          : subagents.value.subagents.length ? "available" : "off",
+      );
       setCatalog((prior) => ({
         ...prior,
         skills: skills.status === "fulfilled" ? skills.value.skills : [],
@@ -340,7 +345,7 @@ export function CodingComposer({
       }));
     });
     return () => abort.abort();
-  }, [conversationId, connected, refresh]);
+  }, [run, conversationId, connected, refresh]);
   // A quoted reference is being typed as `@"path…`; search the path itself.
   const fileQuery =
     menu?.kind === "mention" ? menu.query.replace(/^"/, "") : null;

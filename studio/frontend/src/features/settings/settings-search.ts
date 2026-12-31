@@ -363,7 +363,12 @@ export const SETTINGS_SEARCH_INDEX: Record<SettingsTab, TranslationKey[]> = {
     "settings.mcp.title",
     "settings.apiKeys.mcp.title",
   ],
-  "coding-models": ["settings.codingAgent.models.startingMode", "settings.codingAgent.models.summary"],
+  "coding-models": [
+    "settings.codingAgent.models.startingMode", "settings.codingAgent.models.summary",
+    "settings.codingAgent.profile.title", "settings.codingAgent.profile.subagents",
+    "settings.codingAgent.profile.limit", "settings.codingAgent.profile.webTools",
+    "settings.codingAgent.profile.provider",
+  ],
   "coding-skills": ["settings.codingAgent.skills.title"],
   "coding-mcp": ["settings.codingAgent.mcp.title"],
   connections: [],

@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from auth import storage as auth_storage
 from auth.authentication import current_session_id, get_current_credential
-from core import coding_attach, coding_chats, coding_terminal
+from core import coding_attach, coding_chats, coding_profile, coding_terminal
 from core.coding_command_policy import allowlists, classify, set_allowed
 from core.coding_runtime import (
     VIEW_BUFFER_BYTES,
@@ -1374,6 +1374,37 @@ class SummaryModelTarget(BaseModel):
 class SummaryDefault(BaseModel):
     model_config = ConfigDict(extra = "forbid")
     target: Optional[SummaryModelTarget]
+
+
+async def _profile(
+    request: Request,
+    response: Response,
+    patch = None,
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        bundled = bool(runtime_for(request.app).bundle)
+        return await asyncio.to_thread(coding_profile.profile, bundled, patch)
+    except CodingRuntimeError as exc:
+        raise _http_error(exc) from exc
+    except BlockingIOError:
+        raise HTTPException(409, "The coding profile changed. Reload and try again.") from None
+    except ValueError:
+        raise HTTPException(
+            409, "Check the coding profile's settings.json for invalid settings."
+        ) from None
+    except OSError:
+        raise HTTPException(503, "Could not access the coding profile's settings.json.") from None
+
+
+@_interactive.get("/profile")
+async def get_profile(request: Request, response: Response):
+    return await _profile(request, response)
+
+
+@_interactive.patch("/profile")
+async def update_profile(body: coding_profile.Profile, request: Request, response: Response):
+    return await _profile(request, response, body)
 
 
 _SUMMARY_DEFAULT = "coding.summary-model"

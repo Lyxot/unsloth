@@ -24,5 +24,7 @@ function AgentList({ view, run }: { view: ChildView; run: CodingRun | null }) {
 export const agentsPanel: PanelView<"agents"> = {
   title: () => "Agents",
   Body: ({ host }) =>
-    host.children ? <AgentList view={host.children} run={host.run} /> : null,
+    host.agentsHint ? (
+      <PanelEmpty icon={Bot} title="Agents" detail={host.agentsHint} />
+    ) : host.children ? <AgentList view={host.children} run={host.run} /> : null,
 };

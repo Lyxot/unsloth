@@ -276,6 +276,27 @@ export async function readCodingCatalog(
   return await response.json();
 }
 
+export type CodingProfile = {
+  subagents: { enabled: boolean; maxConcurrent: number };
+  runtime: { webTools: boolean; webSearchProvider: "parallel" | "exa" | "firecrawl" };
+};
+
+export type CodingProfilePatch = { [K in keyof CodingProfile]?: Partial<CodingProfile[K]> };
+
+export async function readCodingProfile(signal: AbortSignal): Promise<CodingProfile> {
+  const response = await codingRequest("/profile", { signal, cache: "no-store" });
+  return response.json();
+}
+
+export async function saveCodingProfile(patch: CodingProfilePatch): Promise<CodingProfile> {
+  const response = await codingRequest("/profile", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  return response.json();
+}
+
 export type SummaryTarget = { provider: string; model: string; thinking_effort?: string } | null;
 
 export async function readSummaryTarget(signal?: AbortSignal): Promise<SummaryTarget> {
