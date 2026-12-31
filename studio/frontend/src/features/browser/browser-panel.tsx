@@ -2866,6 +2866,7 @@ export const BrowserPanel = memo(function BrowserPanel({
   const t = useT();
   const navigate = useNavigate();
   const active = chatShown && open;
+  const workspace = useContext(WorkspacePanelContext);
   const tabs = useBrowserStore(useShallow(chatTabs));
   const keepable = useBrowserStore(useShallow((state) => panelTabs(state, open)));
   const activeTabId = useBrowserStore((state) => (open ? state.activeTabId : null));
@@ -3043,6 +3044,7 @@ export const BrowserPanel = memo(function BrowserPanel({
           <BookmarksBar tab={activeTab} />
         )}
         {deviceWidth && !floating ? <DeviceBar /> : null}
+        {active && workspace?.browserAccess}
         {open ? <AgentBar activeTabId={activeTabId} /> : null}
         <div
           ref={setPageElement}

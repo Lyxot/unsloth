@@ -1220,6 +1220,13 @@ On desktop an explicit local address or the button for a running dev server
 grants access to that local origin for the tab. Web builds use Studio’s
 backend fetch and cannot load local addresses.
 
+In a saved Code chat, **Let Code use web tabs in this chat** connects the
+visible panel to that conversation. The agent can open and inspect web pages,
+interact with forms and switch between web tabs. Chat’s site permissions and
+approval prompts apply even with full terminal access. Stop, closing the panel,
+leaving the chat, hiding the window or losing the connection turns access off.
+Reopening the panel requires a fresh opt-in.
+
 ## Verification
 
 ```sh

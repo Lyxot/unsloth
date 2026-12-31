@@ -6,7 +6,7 @@ import { openChatItemById, useChatNavigationStore, visibleChatItems } from "@/fe
 import { getLocale, translate } from "@/i18n";
 import { toast } from "@/lib/toast";
 import { isStudioUrl, isTauri } from "@/lib/api-base";
-import { unwrapRedirect } from "../address";
+import { isWebUrl, unwrapRedirect } from "../address";
 import { captureHiddenPage, screenshotPage } from "../capture";
 import { useBrowserHistoryStore } from "../history-store";
 import { hasNativeView, keepInBackground, nativeAction, releaseBackground, whenViewOpen } from "../native-view";
@@ -21,6 +21,7 @@ import {
   adoptAgentChat,
   agentChat,
   askUser,
+  endBrowserAgentRun,
   liveChat,
   onBrowserAgentRunEnd,
   patchAgentChat,
@@ -78,6 +79,7 @@ export type ActionContext = {
   temporary?: boolean;
   userText: string;
   fullAccess?: boolean;
+  webOnly?: boolean;
   signal?: AbortSignal;
 };
 
@@ -278,6 +280,7 @@ export function runBrowserAction(action: BrowserAction, actionContext: ActionCon
       context.signal?.removeEventListener("abort", abort);
       setActiveAction(chat, null);
       patchAgentChat(chat, { working: false, step: null });
+      if (context.webOnly) endBrowserAgentRun(context.runKey);
     }
     if (expired && !result.ok) result = { ok: false, error: EXPIRED };
     if (agentChat(chat).stoppedRun === context.runKey) result = { ok: false, error: STOPPED };
@@ -289,27 +292,28 @@ export function runBrowserAction(action: BrowserAction, actionContext: ActionCon
         result = { ok: false, error: "This private network site has no approval in this tab." };
       }
     }
-    await postResult(action, result);
+    await postResult(action, result, context.webOnly ? context.signal : undefined);
   });
   session.queue = next.catch(() => undefined);
   return next;
 }
 
-async function postResult(action: BrowserAction, result: Result): Promise<void> {
-  for (let attempt = 0; attempt < 4; attempt++) {
+async function postResult(action: BrowserAction, result: Result, signal?: AbortSignal): Promise<void> {
+  for (let attempt = 0; attempt < 4 && !signal?.aborted; attempt++) {
     try {
+      const timeout = AbortSignal.timeout(POST_TIMEOUT_MS);
       const response = await authFetch("/api/inference/browser-action-result", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action_id: action.id, session_id: action.sessionId, result }),
         // A hung request would hold every later action behind it.
-        signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+        signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (response.ok || (response.status >= 400 && response.status < 500)) return;
     } catch {
       // Network or auth refresh: try again.
     }
-    await sleep(500 * 2 ** attempt);
+    if (!signal?.aborted) await sleep(500 * 2 ** attempt);
   }
 }
 
@@ -319,11 +323,13 @@ const FOCUS_SETTLE_MS = 120;
 const findTab = (tabId: string) => useBrowserStore.getState().tabs.find((candidate) => candidate.id === tabId);
 
 function agentTab(context: Run): BrowserTab | null {
-  return findTab(agentChat(context.session.chat).tabId ?? "") ?? null;
+  const tab = findTab(agentChat(context.session.chat).tabId ?? "");
+  return tab && (!context.webOnly || webTarget(tab, context.session.chat)) ? tab : null;
 }
 
 function chatOnScreen(context: Run): boolean {
-  return context.session.chat === useBrowserStore.getState().chat && browserPanelAvailable();
+  const store = useBrowserStore.getState();
+  return context.session.chat === store.chat && (context.webOnly ? store.open : browserPanelAvailable());
 }
 
 function tabUrl(tab: BrowserTab): string {
@@ -331,10 +337,21 @@ function tabUrl(tab: BrowserTab): string {
   return entry.kind === "web" ? (tab.displayUrl ?? entry.url) : "";
 }
 
+export function webTarget(tab: BrowserTab, chat: string): boolean {
+  const entry = currentEntry(tab);
+  if (tab.chat !== chat || entry.kind !== "web") return false;
+  return [entry.url, tabUrl(tab)].every((url) => isWebUrl(url) && (!localOriginOf(url) || localOriginGranted(tab.id, url)));
+}
+
+function actionTabs(context: Run): BrowserTab[] {
+  const { chat } = context.session;
+  return useBrowserStore.getState().tabs.filter((tab) => context.webOnly ? webTarget(tab, chat) : tab.chat === chat);
+}
+
 function showTab(tab: BrowserTab, context: Run): void {
   if (useNativeBrowser.getState().enabled && currentEntry(tab).kind === "web") keepInBackground(tab.id);
   const store = useBrowserStore.getState();
-  if (context.session.chat !== store.chat || browserPanelAvailable()) store.revealIn(context.session.chat, tab.id);
+  if (context.session.chat !== store.chat || chatOnScreen(context)) store.revealIn(context.session.chat, tab.id);
 }
 
 const stalledAt = new Map<string, string>();
@@ -489,7 +506,7 @@ function reducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
 
-async function pageCall(tab: BrowserTab, request: Record<string, unknown>): Promise<AgentAnswer> {
+async function pageCall(tab: BrowserTab, request: Record<string, unknown>, signal?: AbortSignal): Promise<AgentAnswer> {
   const cursor = useBrowserAgentStore.getState().showCursor;
   const command = {
     ...request,
@@ -504,6 +521,7 @@ async function pageCall(tab: BrowserTab, request: Record<string, unknown>): Prom
     return { ...command, base, span: REF_SPAN };
   };
   while (true) {
+    if (signal?.aborted) return { ok: false, error: STOPPED };
     let reply: { installed: boolean; result: unknown } | null = null;
     if (native) {
       if (hasNativeView(tab.id)) {
@@ -513,13 +531,13 @@ async function pageCall(tab: BrowserTab, request: Record<string, unknown>): Prom
             command: { op, ...(code ? { code } : {}) },
           }).catch(() => null);
         reply = await call(command);
-        if (reply && !reply.installed) reply = await call(fresh(), pageAgentSource());
+        if (reply && !reply.installed && !signal?.aborted) reply = await call(fresh(), pageAgentSource());
       }
     } else {
       // Short tries for reads only: they are safe to repeat.
       const wait = currentEntry(tab).kind === "file" && READ_OPS.has(String(request.op)) ? FILE_FRAME_TRY_MS : undefined;
       reply = await requestFrameAgent(tab.id, command, undefined, wait);
-      if (reply && !reply.installed) reply = await requestFrameAgent(tab.id, fresh(), pageAgentSource(), wait);
+      if (reply && !reply.installed && !signal?.aborted) reply = await requestFrameAgent(tab.id, fresh(), pageAgentSource(), wait);
     }
     const answer = reply?.installed ? checkedAnswer(reply.result) : null;
     if (answer) return answer;
@@ -542,7 +560,7 @@ function waitOnPage(
     maxMs: SETTLE_MAX_MS, changingMaxMs, quietMs: SETTLE_QUIET_MS, idleQuietMs, now: Date.now, sleep,
     status: () => {
       const tab = findTab(tabId);
-      return tab ? pageCall(tab, { op: "status", since }).catch(() => null) : Promise.resolve(null);
+      return tab ? pageCall(tab, { op: "status", since }, signal).catch(() => null) : Promise.resolve(null);
     },
     moved: () => {
       const tab = findTab(tabId);
@@ -601,7 +619,7 @@ async function askInPanel(question: Question, context: Run, remember = true, off
   const keep = remember && question.ask !== "script" && Boolean(context.chat || (context.scope && context.scope !== "__default"));
   const granted = context.session.alwaysAllowed;
   if (keep && granted.has(key)) return "always";
-  const tabId = agentChat(context.session.chat).tabId;
+  const tabId = agentTab(context)?.id;
   const store = useBrowserStore.getState();
   if (tabId) store.revealIn(context.session.chat, tabId);
   // Even when already open: a project's overlay or Research can be hiding it, and only a new open shows it.
@@ -633,6 +651,7 @@ async function observe(
   rereads = 2,
   acted = false,
 ): Promise<Result> {
+  if (context.webOnly && (context.signal?.aborted || !webTarget(tab, context.session.chat))) return { ok: false, error: STOPPED };
   const entry = currentEntry(tab);
   if (entry.kind === "file") return observeFile(tab, entry, context, note, op);
   if (entry.kind !== "web") return { ok: false, error: "No web page is open. Use browser_navigate first." };
@@ -643,7 +662,7 @@ async function observe(
       error: `${hostOfUrl(tabUrl(tab)) || "The page"} could not be loaded (the site refused, needs a check the panel can't pass, or is unreachable).`,
     };
   }
-  const answer = await pageCall(tab, op);
+  const answer = await pageCall(tab, op, context.signal);
   if (!answer.ok) return { ok: false, error: answer.error ?? "the page could not be read." };
   const fresh = findTab(tab.id) ?? tab;
   // A page that moved during the read is unchecked: keep its words and links out.
@@ -683,8 +702,8 @@ function onGrantedOrigin(tab: BrowserTab): boolean {
   return entry.kind === "web" && localOriginGranted(tab.id, entry.url);
 }
 
-function grantedLocalTab(url: string, chat: string): BrowserTab | undefined {
-  return useBrowserStore.getState().tabs.find((tab) => tab.chat === chat && localOriginGranted(tab.id, url));
+function grantedLocalTab(url: string, context: Run): BrowserTab | undefined {
+  return actionTabs(context).find((tab) => localOriginGranted(tab.id, url));
 }
 
 function moveRun(context: Run, tabId: string): void {
@@ -699,7 +718,7 @@ async function open(url: string, context: Run): Promise<BrowserTab | null> {
   const store = useBrowserStore.getState();
   const agent = agentTab(context);
   const existing = localOriginOf(url)
-    ? agent && localOriginGranted(agent.id, url) ? agent : grantedLocalTab(url, context.session.chat)
+    ? agent && localOriginGranted(agent.id, url) ? agent : grantedLocalTab(url, context)
     : agent && !onGrantedOrigin(agent) && currentEntry(agent).kind !== "file" ? agent : undefined;
   if (existing) {
     if (agentChat(context.session.chat).tabId !== existing.id) moveRun(context, existing.id);
@@ -819,6 +838,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
   const { chat, reachedHosts } = session;
   if (agentChat(chat).stoppedRun === context.runKey) return { ok: false, error: STOPPED };
   if (signal?.aborted) return { ok: false, error: "the action expired before it could run." };
+  if (context.webOnly && !chatOnScreen(context)) return { ok: false, error: STOPPED };
   // Off screen only a native page can work; a framed one runs in the panel.
   if (!PANEL_FREE.has(action.op) && !chatOnScreen(context) && !useNativeBrowser.getState().enabled) {
     return {
@@ -833,7 +853,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
   if (owner && owner !== context.runKey) {
     return { ok: false, error: "Another reply in this chat is using the browser right now. Wait for it to finish, or tell the user." };
   }
-  const front = owner ? null : frontTab(chat);
+  const front = owner || context.webOnly ? null : frontTab(chat);
   if (front && currentEntry(front).kind === "file" && agentChat(chat).tabId !== front.id) moveRun(context, front.id);
   patchAgentChat(chat, { working: true, runKey: context.runKey, step: stepOf(action) });
   if (LOADS.has(action.op)) stalledAt.delete(agentChat(chat).tabId ?? "");
@@ -854,7 +874,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
     return action.op === "read_file" ? readFile(target, action.startLine ?? 1, undefined, signal) : editFile(target, action, signal);
   }
 
-  const shown = agentTab(context) ?? fileTab(context);
+  const shown = agentTab(context) ?? (context.webOnly ? null : fileTab(context));
   if (!shown) {
     return { ok: false, error: "No page is open yet. Call browser_navigate first, or browser_tabs to work in a tab already open." };
   }
@@ -865,6 +885,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
   }
   const tab = findTab(shown.id);
   if (!tab) return { ok: false, error: "the browser tab closed." };
+  if (context.webOnly && (signal?.aborted || !webTarget(tab, chat))) return { ok: false, error: STOPPED };
   const before = tabUrl(tab);
 
   if (action.op === "back" || action.op === "forward" || action.op === "reload") {
@@ -913,6 +934,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
       const refused = await pass({ kind: "ask", ask: "open", host: where, name: "", detail: "", prompt: `Open ${where}?` }, context, false);
       if (refused) return { ok: false, error: refused };
     }
+    if (signal?.aborted) return { ok: false, error: STOPPED };
     const since = Date.now();
     // Set loading now: a native move reports late and the wait would miss it.
     if ((nativeMove || (native && action.op === "reload")) && hasNativeView(tab.id)) store.updateTab(tab.id, { loading: true });
@@ -927,13 +949,15 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
 
   const ready = tab.loading ? await waitForLoad(tab.id, signal) : tab;
   if (!ready) return { ok: false, error: "the browser tab closed." };
+  if (context.webOnly && !webTarget(ready, chat)) return { ok: false, error: STOPPED };
   const here = tabUrl(ready);
   if (ready.loading && currentEntry(ready).kind === "web") {
-    const { doc } = await pageCall(ready, { op: "status" });
+    const { doc } = await pageCall(ready, { op: "status" }, signal);
     if (behind(ready, session, doc)) return { ok: false, error: NOT_ARRIVED };
   }
   const moved = await stillAllowed(ready, action, context);
   if (moved) return { ok: false, error: moved };
+  if (signal?.aborted) return { ok: false, error: STOPPED };
   const file = currentEntry(ready);
   if (file.kind === "file") {
     const preview = (await kindOf(file)) === "preview";
@@ -955,7 +979,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
       return observe(ready, context, undefined, { op: "find", query: action.query ?? "" });
     case "scroll": {
       const since = Date.now();
-      const moved = await pageCall(ready, { op: "scroll", direction: action.direction, ...(action.ref ? { ref: action.ref, within: action.within === true } : {}) });
+      const moved = await pageCall(ready, { op: "scroll", direction: action.direction, ...(action.ref ? { ref: action.ref, within: action.within === true } : {}) }, signal);
       if (!moved.ok) return { ok: false, error: moved.error };
       const after = await settle(ready.id, here, since, signal);
       if (!after) return { ok: false, error: "the browser tab closed." };
@@ -978,7 +1002,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
   if (typeof point === "string") return { ok: false, error: point };
   const describing = { op: "describe", ref, ...point, ...(action.op === "select" ? { value: action.value ?? "" } : {}) };
   const describedAt = Date.now();
-  const described = await pageCall(ready, describing);
+  const described = await pageCall(ready, describing, signal);
   if (!described.ok || !described.info) {
     return { ok: false, error: described.error ?? (point ? "nothing is at that point." : `${ref} could not be found.`) };
   }
@@ -1043,7 +1067,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
   if (opaque) session.opaqueHosts.add(opaque.host);
   let sig = described.sig ?? "";
   if (gates.some((gate) => gate.kind === "ask")) {
-    const again = await unchanged(ready, describing, described.hit ?? "", info, describedAt);
+    const again = await unchanged(ready, describing, described.hit ?? "", info, describedAt, signal);
     if (!again) return { ok: false, error: point ? CHANGED_UNDER_POINT : CHANGED_WHILE_ASKED };
     sig = again.sig ?? "";
     if (signal?.aborted) return { ok: false, error: STOPPED };
@@ -1064,7 +1088,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
       ...(point ? { ...point, expect: described.hit ?? "", sig } : {}),
       directLinks: framed,
       framed,
-    });
+    }, signal);
     if (!clicked.ok) return { ok: false, error: clicked.error };
     if (clicked.navigate && context.inFile) return openFromFile(clicked.navigate, action, context);
     if (clicked.navigate) {
@@ -1077,8 +1101,8 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
       admit(end, gate, context);
       if (useBrowserAgentStore.getState().showCursor) {
         await sleep(Math.max(0, LINK_PRESS_MS - (Date.now() - pressedAt)));
-        if (signal?.aborted) return { ok: false, error: STOPPED };
       }
+      if (signal?.aborted) return { ok: false, error: STOPPED };
       const sent = Date.now();
       // Navigate to the gated landing page: the store unwraps only one redirect hop.
       useBrowserStore.getState().navigate(ready.id, { url: end, from: here, temporary: context.temporary }, { replace: false });
@@ -1088,26 +1112,26 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
     note = clicked.note;
   } else if (action.op === "type") {
     // Slate and Draft.js move the caret on focus; wait before typing.
-    const focused = await pageCall(ready, { op: "focus", ref });
+    const focused = await pageCall(ready, { op: "focus", ref }, signal);
     if (!focused.ok) return { ok: false, error: focused.error };
     await sleep(FOCUS_SETTLE_MS);
     if (signal?.aborted) return { ok: false, error: STOPPED };
-    const typed = await pageCall(ready, { op: "type", ref, text: action.text ?? "" });
+    const typed = await pageCall(ready, { op: "type", ref, text: action.text ?? "" }, signal);
     if (!typed.ok) return { ok: false, error: typed.error };
     note = typed.note;
     // A separate Enter call lets the page process the typing first.
     if (action.submit === true) {
       if (signal?.aborted) return { ok: false, error: STOPPED };
-      const pressed = await pageCall(ready, { op: "press", key: "Enter", ref, framed });
+      const pressed = await pageCall(ready, { op: "press", key: "Enter", ref, framed }, signal);
       if (!pressed.ok) return { ok: false, error: pressed.error };
       note = pressed.note;
     }
   } else if (action.op === "select") {
-    const chosen = await pageCall(ready, { op: "select", ref, value: action.value ?? "" });
+    const chosen = await pageCall(ready, { op: "select", ref, value: action.value ?? "" }, signal);
     if (!chosen.ok) return { ok: false, error: chosen.error };
     note = chosen.note;
   } else if (action.op === "press") {
-    const pressed = await pageCall(ready, { op: "press", key: action.key ?? "", framed });
+    const pressed = await pageCall(ready, { op: "press", key: action.key ?? "", framed }, signal);
     if (!pressed.ok) return { ok: false, error: pressed.error };
     note = pressed.note;
   } else {
@@ -1115,7 +1139,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
   }
   const after = await settle(ready.id, here, since, signal);
   if (!after) return { ok: false, error: "the browser tab closed." };
-  const chatTabs = useBrowserStore.getState().tabs.filter((tab) => tab.chat === chat);
+  const chatTabs = actionTabs(context);
   const opened = chatTabs.findIndex((tab) => !tabsBefore.has(tab.id));
   if (opened >= 0) note = [note, `This opened tab ${opened + 1}; browser_tabs with tab ${opened + 1} switches to it.`].filter(Boolean).join(" ");
   const now = tabUrl(after);
@@ -1125,7 +1149,7 @@ async function perform(action: BrowserAction, context: Run): Promise<Result> {
 
 async function navigateTo(address: string, action: BrowserAction, context: Run): Promise<Result> {
   const url = redirectEnd(address);
-  if (localOriginOf(url) && !grantedLocalTab(url, context.session.chat)) {
+  if (localOriginOf(url) && !grantedLocalTab(url, context)) {
     const { host } = new URL(url);
     const location = isPrivateLanUrl(url) ? "on the user's private network" : "on the user's computer";
     return {
@@ -1138,6 +1162,7 @@ async function navigateTo(address: string, action: BrowserAction, context: Run):
   const gate = gateNavigation(url, navigationContext(action, context));
   const refused = await pass(gate, context);
   if (refused) return { ok: false, error: refused };
+  if (context.signal?.aborted) return { ok: false, error: STOPPED };
   admit(url, gate, context);
   const since = Date.now();
   const tab = await open(url, context);
@@ -1207,7 +1232,7 @@ function fileTab(context: Run): BrowserTab | null {
 /** Web tabs by site alone: a title is browsing history. */
 async function listTabs(action: BrowserAction, context: Run): Promise<Result> {
   const { chat } = context.session;
-  const tabs = useBrowserStore.getState().tabs.filter((tab) => tab.chat === chat);
+  const tabs = actionTabs(context);
   const where = (tab: BrowserTab) => `a web page on ${hostOfUrl(tabUrl(tab)) || "this computer"}`;
   if (action.tab !== undefined) {
     const tab = tabs[action.tab - 1];
@@ -1576,8 +1601,9 @@ async function unchanged(
   hit: string,
   info: ElementInfo,
   since: number,
+  signal?: AbortSignal,
 ): Promise<AgentAnswer | null> {
-  const again = await pageCall(tab, describing).catch(() => null);
+  const again = await pageCall(tab, describing, signal).catch(() => null);
   if (!again?.ok || !again.info || (again.hit ?? "") !== hit) return null;
   const { name, ...rest } = again.info;
   const { name: asked, ...before } = info;

@@ -376,6 +376,13 @@ export function createCodingRunApi(openingGeneration: number): RunApi {
     throw new Error("Reopen this chat from the sidebar to continue.");
   const generationHeaders = { "X-Mimir-Runtime-Generation": String(openingGeneration) };
   return {
+  openBrowser(id, signal) {
+    return codingRequest(`/conversations/${encodeURIComponent(id)}/browser`, {
+      method: "POST",
+      headers: generationHeaders,
+      signal,
+    });
+  },
   async changeGoal(id, change, expectedRoute) {
     const response = await codingRequest(
       `/conversations/${encodeURIComponent(id)}/goal`,

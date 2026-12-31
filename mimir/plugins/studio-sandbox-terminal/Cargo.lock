@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "mimir-studio-sandbox-terminal"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "futures",
  "mimir-plugin-sdk",

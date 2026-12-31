@@ -61,6 +61,7 @@ def _check_denied(
         },
         "/local-models/inspect": lease,
         "/local-models/release": lease,
+        "/browser/action": {"conversation_id": CONVERSATION_ID, "link_id": "test", "action": None},
         "/terminal/check": {"mode": "auto", "command": "ls", "cwd": str(root)},
     }
     queries = {
@@ -76,7 +77,7 @@ def _check_denied(
         if case.module not in ("routes.coding", "routes.coding_connections"):
             continue
         provider = case.module == "routes.coding_connections"
-        agent_key = provider or case.path == "/terminal/check"
+        agent_key = provider or case.path in ("/terminal/check", "/browser/action")
         callback = agent_key or case.path.startswith("/local-models/")
         if callbacks_only and not callback:
             continue

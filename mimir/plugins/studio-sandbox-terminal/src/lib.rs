@@ -18,6 +18,7 @@ use mimir_plugin_sdk::{
 use serde::{Deserialize, Serialize};
 use studio::{Decision, Studio};
 
+mod browser;
 mod studio;
 
 const MCP: &str = "mcp";
@@ -529,6 +530,7 @@ struct Terminal {
     sandbox: Option<Sandbox>,
     permissions: Permissions,
     _command: Option<human_commands::Registration>,
+    browser: browser::Browser,
 }
 
 impl Plugin for Terminal {
@@ -583,6 +585,7 @@ impl Plugin for Terminal {
             studio: Studio::from_host(),
             sandbox: Sandbox::from_host(),
             permissions: Permissions::restore(saved, stored),
+            browser: browser::Browser::new(command.is_some()),
             _command: command,
         })
     }
@@ -604,6 +607,12 @@ impl Commands for Terminal {
         context: &CallContext,
         request: CommandRequest,
     ) -> Result<CommandOutcome, String> {
+        if request.name == browser::COMMAND {
+            return self
+                .browser
+                .command(self.studio.as_ref(), context, &request.tail)
+                .await;
+        }
         if !request.tail.trim().is_empty() {
             let change = Change::parse(&request.tail, self.studio.is_some())?;
             let goal = match change.allow_edits_until_goal_ends {
@@ -808,7 +817,13 @@ impl ShellLaunch for Terminal {
     }
 }
 
-mimir_plugin_sdk::export!(Terminal, commands, tool_pre_execution, shell_launch);
+mimir_plugin_sdk::export!(
+    Terminal,
+    commands,
+    tool_execution,
+    tool_pre_execution,
+    shell_launch
+);
 
 #[cfg(test)]
 mod tests {

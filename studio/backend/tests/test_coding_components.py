@@ -42,6 +42,13 @@ def test_studio_passwords_stay_out_of_the_native_host(monkeypatch):
     assert not set(names) & set(CodingRuntime()._environment())
 
 
+def test_browser_support_requires_root_only_tools():
+    native = catalog()
+    assert not components.check_catalog(native).browser_enabled
+    native["studio_browser_root_only"] = True
+    assert components.check_catalog(native).browser_enabled
+
+
 def test_bundled_components_pass_the_same_checks_as_a_separate_install():
     try:
         import tomllib  # novermin

@@ -1674,6 +1674,7 @@ export function createCodingRun(
     dismissCommandOutcome: () =>
       update({ commandOutcome: null, commandError: null }),
     childView,
+    openBrowser: api.openBrowser?.bind(api, id),
     backgroundTerminals: createBackgroundTerminals(id, api),
     getSnapshot: () => state,
     subscribe: notifications.subscribe,

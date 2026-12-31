@@ -344,6 +344,7 @@ export interface ProjectOverlap {
   conversations: { id: string }[];
 }
 export interface RunApi {
+  openBrowser?(id: string, signal: AbortSignal): Promise<Response>;
   setMode(
     id: string,
     mode: CodingMode,

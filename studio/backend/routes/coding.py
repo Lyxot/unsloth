@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from auth import storage as auth_storage
 from auth.authentication import current_session_id, get_current_credential
-from core import coding_attach, coding_chats, coding_terminal
+from core import coding_attach, coding_browser, coding_chats, coding_terminal
 from core.coding_command_policy import allowlists, classify, set_allowed
 from core.coding_runtime import (
     VIEW_BUFFER_BYTES,
@@ -57,7 +57,7 @@ async def _coding_credential(request: Request, _ = Depends(get_current_credentia
 # Only these four callbacks accept the private local-model lease. A lease
 # cannot be used to browse a project, join a session or change permissions.
 _local_models = APIRouter(dependencies = [Depends(get_current_credential)])
-# Its key is the running agent's own, so it needs no Studio credential and works in the sandbox check only.
+# Private callbacks for the running session plugin.
 _terminal = APIRouter()
 _interactive = APIRouter(dependencies = [Depends(_coding_credential)])
 Generation = Annotated[int, Header(alias = "X-Mimir-Runtime-Generation", ge = 1, le = 9007199254740991)]
@@ -592,6 +592,14 @@ async def _command(
         runtime = await _runtime(request)
         if generation is None:
             return await runtime.command(method, params)
+        if method == "cancel":
+            link = runtime.browser_links.get(params["conversation_id"])
+            if link and link.generation == generation:
+                _, result = await asyncio.gather(
+                    link.close(),
+                    runtime.command(method, params, expected_generation = generation),
+                )
+                return result
         return await runtime.command(method, params, expected_generation = generation)
     except CodingRuntimeError as exc:
         raise _http_error(exc) from exc
@@ -663,6 +671,72 @@ async def check_terminal_command(body: TerminalCommand, runtime = Depends(_termi
     return await asyncio.to_thread(
         run_as, runtime._account, coding_terminal.decide, body.mode, body.command, body.cwd
     )
+
+
+class BrowserAction(BaseModel):
+    name: str
+    arguments: dict
+
+
+class BrowserRequest(BaseModel):
+    conversation_id: str
+    link_id: str
+    action: BrowserAction | None
+
+
+@_terminal.post("/browser/action")
+async def browser_action(
+    body: BrowserRequest,
+    request: Request,
+    runtime = Depends(_terminal_plugin),
+):
+    link = runtime.browser_links.get(body.conversation_id)
+    if not link or link.id != body.link_id or not link.current():
+        raise HTTPException(403, "This browser link has ended.")
+    if body.action is None:
+        return coding_browser.catalog()
+    return await link.execute(request, body.action.name, body.action.arguments)
+
+
+class BrowserStream(_SignedInStream):
+    def __init__(self, link):
+        self.link = link
+        super().__init__(
+            StreamingResponse(
+                link.events(),
+                media_type = "text/event-stream",
+                headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+            )
+        )
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.link.close()
+
+
+@_interactive.post("/conversations/{conversation_id}/browser")
+async def connect_browser(conversation_id: str, request: Request, generation: Generation):
+    runtime = await _runtime(request)
+    if not runtime.browser_enabled:
+        raise HTTPException(501, "Update the coding agent to connect a browser panel.")
+    previous = runtime.browser_links.get(conversation_id)
+    if previous and previous.current():
+        raise HTTPException(409, "This chat is already connected to a browser panel.")
+    link = coding_browser.BrowserLink(runtime, conversation_id, generation)
+    runtime.browser_links[conversation_id] = link
+    try:
+        try:
+            if await link.command("enable") and link.current():
+                return BrowserStream(link)
+        except CodingRuntimeError as exc:
+            if exc.code != "unsupported_command":
+                raise _http_error(exc) from exc
+        raise HTTPException(501, "Update the coding agent to connect a browser panel.")
+    except BaseException:
+        await link.close()
+        raise
 
 
 @_interactive.post("/attach")
@@ -1836,13 +1910,21 @@ async def answer_user_request(
 
 @_interactive.get("/conversations/{conversation_id}/commands")
 async def discover_commands(conversation_id: str, request: Request):
-    return await _command(request, "commands", {"conversation_id": conversation_id})
+    reply = await _command(request, "commands", {"conversation_id": conversation_id})
+    reply["commands"] = [
+        row
+        for row in reply["commands"]
+        if row["name"] not in ("browser-link", coding_browser.COMMAND)
+    ]
+    return reply
 
 
 @_interactive.post("/conversations/{conversation_id}/commands")
 async def invoke_command(
     conversation_id: str, body: CommandInvocation, request: Request, generation: Generation
 ):
+    if body.name in ("browser-link", coding_browser.COMMAND):
+        raise HTTPException(400, "Connect from the browser panel.")
     params = {"conversation_id": conversation_id, **body.model_dump()}
     try:
         runtime = await _runtime(request)

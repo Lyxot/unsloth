@@ -24,6 +24,9 @@ from routes.coding import router
 class RuntimeDouble:
     """Route-level native double; only the real runtime configures local serving."""
 
+    def __init__(self):
+        self.browser_links = {}
+
     async def configure_local_serving(self, request):
         pass
 
@@ -73,6 +76,8 @@ def coding_app(monkeypatch, tmp_path):
         ),
         ("POST", "/local-models/inspect", {"incarnation": "process", "operation_id": "operation"}),
         ("POST", "/local-models/release", {"incarnation": "process", "operation_id": "operation"}),
+        ("POST", "/browser/action", {"conversation_id": "a", "link_id": "test", "action": None}),
+        ("POST", "/conversations/known-id/browser", None),
         ("POST", "/terminal/check", {"mode": "auto", "command": "ls", "cwd": "/"}),
         ("GET", "/conversations/known-id/models", None),
         ("POST", "/conversations/known-id/models/refresh", None),
@@ -150,6 +155,94 @@ async def test_every_surface_requires_existing_studio_auth(coding_app, method, p
     assert not hasattr(
         app.state, "coding_runtime"
     ), "authentication must precede native process startup"
+
+
+@pytest.mark.asyncio
+async def test_browser_link_is_scoped_to_the_active_panel_and_runtime(coding_app):
+    from core.coding_browser import BrowserLink
+
+    app, headers = coding_app
+    runtime = app.state.coding_runtime = RuntimeDouble()
+    runtime._generation, runtime._closing = 1, False
+    runtime.terminal_key = "plugin"
+    link = BrowserLink(runtime, "a", 1)
+    runtime.browser_links = {"a": link}
+    runtime.command = AsyncMock(return_value = {})
+    plugin = {"Authorization": "Bearer plugin"}
+    body = {"conversation_id": "a", "link_id": link.id, "action": None}
+    callback = "/api/coding/browser/action"
+    async with httpx.AsyncClient(
+        transport = httpx.ASGITransport(app = app), base_url = "http://test", headers = headers
+    ) as client:
+        runtime.browser_enabled = False
+        assert (await client.post("/api/coding/conversations/a/browser")).status_code == 501
+        runtime.browser_enabled = True
+        assert (await client.post("/api/coding/conversations/a/browser")).status_code == 409
+        assert (await client.post(callback, json = body)).status_code == 403
+        for invalid in ({"conversation_id": "b"}, {"link_id": "old"}):
+            response = await client.post(callback, headers = plugin, json = {**body, **invalid})
+            assert response.status_code == 403
+        tools = (await client.post(callback, headers = plugin, json = body)).json()
+        assert {tool["name"] for tool in tools} == {
+            "browser_" + op
+            for op in "navigate snapshot find click type select scroll press_key tabs".split()
+        }
+        other = BrowserLink(runtime, "b", 1)
+        runtime.browser_links["b"] = other
+        events = other.events()
+        await events.__anext__()
+        reader = asyncio.create_task(events.__anext__())
+        await asyncio.sleep(0)
+        stop = "/api/coding/conversations/b/requests/turn/cancel"
+        assert (await client.post(stop)).status_code == 200
+        assert runtime.browser_links == {"a": link}
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(reader, timeout = 1)
+        runtime.command.reset_mock()
+        runtime._generation = 2
+        assert (await client.post(callback, headers = plugin, json = body)).status_code == 403
+        await link.close()
+        assert not runtime.browser_links
+        runtime.command.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_browser_only_delivers_web_actions_and_releases_a_pending_call(monkeypatch):
+    from core.coding_browser import BrowserLink
+    from utils.account_context import current_account
+
+    monkeypatch.setattr(
+        "core.inference.tools._saved_search_settings", lambda: SimpleNamespace(blocked_sites = ())
+    )
+    runtime = SimpleNamespace(
+        _account = current_account(),
+        _generation = 1,
+        _closing = False,
+        command = AsyncMock(return_value = {}),
+    )
+    link = BrowserLink(runtime, "chat", 1)
+    runtime.browser_links = {"chat": link}
+    request = SimpleNamespace(is_disconnected = AsyncMock(return_value = False))
+    events = link.events()
+    assert "ready" in await events.__anext__()
+    for name, args in (
+        ("browser_navigate", {"url": "back"}),
+        ("browser_click", {"x": 1, "y": 3}),
+        ("browser_history", {}),
+    ):
+        assert (await asyncio.wait_for(link.execute(request, name, args), 1)).startswith("Error:")
+        assert link.queue.empty()
+    pending = asyncio.create_task(link.execute(request, "browser_snapshot", {}))
+    event = await asyncio.wait_for(events.__anext__(), 3)
+    assert json.loads(event.removeprefix("data: "))["browser_action"]["session_id"] == "coding:chat"
+    assert "Wait" in await asyncio.wait_for(link.execute(request, "browser_snapshot", {}), 1)
+    cancel = link.pending
+    await link.close()
+    assert cancel.is_set()
+    assert "stopped" in await asyncio.wait_for(pending, 1)
+    assert link.pending is None and not runtime.browser_links
+    assert runtime.command.await_args.args[1]["tail"] == f"disable {link.id}"
+    await events.aclose()
 
 
 @pytest.mark.asyncio
