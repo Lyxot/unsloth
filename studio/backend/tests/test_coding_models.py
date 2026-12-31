@@ -3,11 +3,60 @@
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
+from unittest.mock import AsyncMock
+
 import httpx
 import pytest
 
-from core.coding_runtime import CodingRuntimeError
+from core import coding_connections, coding_runtime
+from core.coding_runtime import CodingRuntime, CodingRuntimeError
+from utils.account_context import OWNER
 from .test_coding import RuntimeDouble, coding_app
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restart", [False, True])
+async def test_open_during_subscription_refresh(monkeypatch, restart):
+    started, release = asyncio.Event(), asyncio.Event()
+    providers = []
+
+    async def refresh(*, force):
+        assert force
+        started.set()
+        await release.wait()
+        providers.append({"id": "refreshed"})
+
+    account = replace(OWNER, credential_gen = "login")
+    monkeypatch.setattr(coding_runtime, "current_account", lambda: account)
+    monkeypatch.setattr(coding_connections, "refresh_codex_catalogs", refresh)
+    monkeypatch.setattr(coding_connections, "provider_snapshot", lambda *_: providers.copy())
+    runtime = CodingRuntime()
+    runtime._connection_origin = "http://localhost"
+    runtime.start = AsyncMock()
+    runtime._request = AsyncMock()
+    task = asyncio.create_task(runtime.command("models.refresh"))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(runtime.command("open", {"conversation_id": "other"}), 2)
+        runtime._request.assert_awaited_once_with(
+            "open", {"conversation_id": "other"}, expected_generation = 0
+        )
+        if restart:
+            runtime._generation += 1
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions = True)
+    if restart:
+        with pytest.raises(CodingRuntimeError, match = "restarted"):
+            await task
+        runtime._request.assert_awaited_once()
+    else:
+        await task
+        _, sync, refresh_call = runtime._request.await_args_list
+        assert sync.args == ("sync_providers", {"providers": [{"id": "refreshed"}]})
+        assert refresh_call.args[0] == "models.refresh"
 
 
 @pytest.mark.asyncio
