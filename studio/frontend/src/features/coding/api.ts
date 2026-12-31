@@ -420,6 +420,17 @@ export function createCodingRunApi(openingGeneration: number): RunApi {
     );
     return await response.json();
   },
+  async branch(id, action, entryId, leaf) {
+    const response = await codingRequest(
+      `/conversations/${encodeURIComponent(id)}/branch`,
+      {
+        method: "POST",
+        headers: { ...generationHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ action, entry_id: entryId, leaf }),
+      },
+    );
+    return await response.json();
+  },
   async commandReceipt(id, operationId) {
     const response = await codingRequest(
       `/conversations/${encodeURIComponent(id)}/commands/${encodeURIComponent(operationId)}`,

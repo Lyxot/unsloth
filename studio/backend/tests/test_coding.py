@@ -510,6 +510,30 @@ async def test_stream_id_does_not_implicitly_open_or_grant_trust(coding_app):
 
 
 @pytest.mark.asyncio
+async def test_branch_uses_open_generation_and_saved_selection(coding_app):
+    app, headers = coding_app
+    runtime = RuntimeDouble()
+    runtime.command = AsyncMock(return_value = {"conversation_id": "forked", "editor_text": None})
+    app.state.coding_runtime = runtime
+    path = "/api/coding/conversations/source/branch"
+    async with httpx.AsyncClient(
+        transport = httpx.ASGITransport(app = app), base_url = "http://test", headers = headers
+    ) as client:
+        body = {"entry_id": "earlier", "leaf": "current"}
+        for action in ("fork", "rewind"):
+            response = await client.post(path, json = {"action": action, **body})
+            assert response.status_code == 200
+            runtime.command.assert_awaited_once_with(
+                action, {"conversation_id": "source", **body}, expected_generation = 1
+            )
+            runtime.command.reset_mock()
+        for override in ({"action": "delete"}, {"leaf": ""}, {"conversation_id": "other"}):
+            response = await client.post(path, json = {"action": "fork", **body, **override})
+            assert response.status_code == 422
+        runtime.command.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_run_stop_and_history_preserve_exact_native_identities(coding_app):
     app, headers = coding_app
     calls = []

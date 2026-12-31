@@ -185,7 +185,7 @@ const RewindFlow: FC<{
   );
 };
 
-const RewindPicker: FC<{
+export const RewindPicker: FC<{
   entries: { id: string; preview: string; text: string }[];
   onPick: (id: string) => void;
   onClose: () => void;

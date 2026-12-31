@@ -218,6 +218,7 @@ export interface NativeState {
   configuration: CodingConfiguration;
   /** Native inventory/resolution failure, never a health certification. */
   selection_unavailable?: string | null;
+  history_actions?: boolean;
   /** Native preparation/cleanup, not inferred from picker or token traffic. */
   execution_preparation?: {
     request_id: string;
@@ -371,6 +372,12 @@ export interface RunApi {
     id: string,
     change?: PermissionChange,
   ): Promise<PermissionsReply>;
+  branch?(
+    id: string,
+    action: "fork" | "rewind",
+    entryId: string,
+    leaf: string,
+  ): Promise<{ conversation_id: string; editor_text: string | null }>;
   commands?(id: string): Promise<CommandCatalog>;
   command?(
     id: string,

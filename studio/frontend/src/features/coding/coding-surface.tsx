@@ -23,6 +23,7 @@ import {
 } from "react";
 import { watchAnswerFocus } from "./answer-focus";
 import { codingModelApi, createCodingRunApi } from "./api";
+import { HistoryControls } from "./history-controls";
 import { CodingComposer } from "./coding-composer";
 import { CommandFeedback, ComposerFooter } from "./composer-footer";
 import { DockStrips } from "./dock-strips";
@@ -656,18 +657,20 @@ export function CodingSurface({
                   )}
                   <DisclosureMemory value={disclosures}>
                     <AnswerFocus.Provider value={answerFocus}>
-                      <TranscriptBlocks
-                        blocks={blocks}
-                        pendingPrompt={!!pendingUser}
-                        currentPlan={state?.viewingEarlier ? null : state?.native?.plan}
-                        run={run ?? null}
-                        ending={state ?? null}
-                        turnActions={
-                          state?.native && !state.viewingEarlier ? (
-                            <ReplyMenu state={state} />
-                          ) : undefined
-                        }
-                      />
+                      <HistoryControls run={run} draft={draft} enabled={Boolean(canEdit && !autoSend && !carriedGoal && run?.branchPoint())}>
+                        <TranscriptBlocks
+                          blocks={blocks}
+                          pendingPrompt={!!pendingUser}
+                          currentPlan={state?.viewingEarlier ? null : state?.native?.plan}
+                          run={run ?? null}
+                          ending={state ?? null}
+                          turnActions={
+                            state?.native && !state.viewingEarlier ? (
+                              <ReplyMenu state={state} />
+                            ) : undefined
+                          }
+                        />
+                      </HistoryControls>
                       {pendingUser && (
                         <PendingUserBlock message={pendingUser} />
                       )}

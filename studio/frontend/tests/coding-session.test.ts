@@ -102,6 +102,36 @@ test("every confirmed folder creates a distinct native conversation; only native
   );
 });
 
+test("branch drafts survive failed opens without overwriting another chat", async () => {
+  let fail = true;
+  const session = createCodingSession(nativeApi({
+    async openConversation(id) {
+      if (fail) throw new Error("offline");
+      return { id, cwd: "/saved" };
+    },
+  }));
+  await session.startConversation();
+  const source = session.getSnapshot().active!.id;
+  const save = session.branchPromptSaver();
+  assert.ok(save(source, "original"));
+  assert.ok(save("fork", "fork text"));
+  assert.equal(await session.openConversation("fork"), false);
+  assert.equal(session.getSnapshot().draft.getSnapshot().text, "original");
+  fail = false;
+  assert.ok(await session.openConversation("fork"));
+  assert.equal(session.getSnapshot().draft.getSnapshot().text, "fork text");
+  const route = { provider: "local", model: "example" };
+  await session.reopenEdit("fork", "changed", route);
+  assert.equal(session.getSnapshot().autoSend, false);
+  await session.reopenEdit("fork", "fork text", route);
+  assert.equal(session.getSnapshot().autoSend, true);
+  assert.deepEqual(session.getSnapshot().autoSendTarget, route);
+  assert.equal(save("fork", "replacement"), false);
+  assert.equal(session.getSnapshot().draft.getSnapshot().text, "fork text");
+  session.clearAccount();
+  assert.equal(save("foreign", "stale"), false);
+});
+
 test("history loading does not implicitly reopen; explicit reopening uses the native ID", async () => {
   const opened: string[] = [];
   const session = createCodingSession(
