@@ -191,6 +191,7 @@ class CodingRuntime:
         self._connection_snapshot: list | None = []
         self._connection_formats: list[str] | None = None
         self._connection_lock = asyncio.Lock()
+        self._catalog_lock = asyncio.Lock()
         self._capability_directory: tempfile.TemporaryDirectory | None = None
         self._capability_lock = asyncio.Lock()
 
@@ -752,6 +753,11 @@ class CodingRuntime:
         account = current_account()
         if account.via_api_key or not account.credential_gen:
             return
+        # Serialize subscription reads without making unrelated chats wait for the network.
+        if catalog_method in {"catalog", "models", "models.refresh"}:
+            async with self._catalog_lock:
+                if generation == self._generation:
+                    await refresh_codex_catalogs(force = catalog_method == "models.refresh")
         async with self._connection_lock:
             if generation != self._generation:
                 raise CodingRuntimeError(
@@ -765,8 +771,6 @@ class CodingRuntime:
             ):
                 self._connection_account = account
                 self._connection_token = secrets.token_urlsafe(32)
-            if catalog_method in {"catalog", "models", "models.refresh"}:
-                await refresh_codex_catalogs(force = catalog_method == "models.refresh")
             snapshot = await asyncio.to_thread(
                 provider_snapshot, self._connection_origin, self._connection_token
             )
