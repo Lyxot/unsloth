@@ -23,7 +23,6 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { codingSurface, type CodingSurface } from "./panel-address";
 import { activityCalls } from "./activity-model";
-import { CodingBrowserAccess } from "./browser-access";
 import { CodingNewTab, tabIcon } from "./panel-new-tab";
 import { ProjectFileIcon } from "./project-file-icons";
 import {
@@ -392,7 +391,6 @@ export function CodingWorkspace({
       <CodingPanelHost.Provider value={host}>
         <WorkspacePanelContext.Provider
           value={{
-            browserAccess: conversation && run && <CodingBrowserAccess chat={chat} run={run} web={shown?.kind === "browser"} />,
             launch: (tabId) => <CodingNewTab host={host} tabId={tabId} />,
             menu: (context) => <LauncherItems host={host} context={context} />,
             title: (key) => {

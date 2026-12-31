@@ -9,7 +9,7 @@ import { panelTabId } from "../src/features/coding/workspace-model.ts";
 
 register("./helpers/browser-executor-resolver.mjs", import.meta.url);
 const { connectCodingBrowser } = await import("../src/features/coding/browser-actions.ts");
-const { agentChat, stopBrowserAgent } = await import("../src/features/browser/agent/agent-store.ts");
+const { agentChat, answerQuestion, stopBrowserAgent } = await import("../src/features/browser/agent/agent-store.ts");
 const { chatTabs, currentEntry, useBrowserStore } = await import(
   "../src/features/browser/store.ts"
 );
@@ -79,9 +79,10 @@ test("unknown or malformed Coding surfaces never select an agent", () => {
     assert.equal(codingSurface(key), null);
 });
 
-function browser(chat: string) {
+function browser(chat: string, open = true) {
   state().showChat(chat);
-  state().openPanel();
+  if (open) state().openPanel();
+  else state().closePanel();
   const link = new AbortController();
   const results: { session_id: string; result: { ok: boolean; text?: string } }[] = [];
   const globals = globalThis as Record<string, unknown>;
@@ -106,6 +107,40 @@ function browser(chat: string) {
     send({ browser_action: { id, op, session_id: chat, ...fields } });
   return { link, done, send, action, results, stream };
 }
+
+test("Code opens a closed panel on demand and keeps the link between uses", async () => {
+  const chat = "coding:panel";
+  const { action, done, results, link } = browser(chat, false);
+  try {
+    assert.equal(state().open, false);
+    await action("list-after-close", "tabs");
+    assert.equal(state().open, true);
+    assert.equal(results[0].result.ok, true);
+    const tab = state().openTabIn(chat, "https://guide.example/")!;
+    state().updateTab(tab, { loading: false });
+    state().closePanel();
+    assert.equal(link.signal.aborted, false);
+    await action("snapshot-after-close", "snapshot");
+    const question = agentChat(chat).question;
+    assert.equal(question?.host, "guide.example");
+    const globals = globalThis as Record<string, unknown>;
+    let attempts = 0;
+    globals.__frameAgent = async (_tab: string, op: { op: string }, _code: string, timeout: number) => {
+      if (!attempts++) return new Promise((resolve) => setTimeout(() => resolve(null), timeout));
+      return { installed: true, result: op.op === "status"
+        ? { ok: true, quietMs: 1000 }
+        : { ok: true, text: "Guide content", links: [] } };
+    };
+    answerQuestion(question.id, true);
+    for (let i = 0; i < 280 && results.length < 2; i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.match(results[1]?.result.text ?? "", /Guide content/);
+  } finally {
+    Reflect.deleteProperty(globalThis, "__frameAgent");
+    link.abort();
+    await done;
+  }
+});
 
 test("Code browser targets only this chat’s web tabs even with a file in front", async () => {
   const chat = "coding:tabs";

@@ -188,6 +188,7 @@ test("main history ignores unrelated run errors and retains paging recovery afte
       "@/components/assistant-ui/composer-column-inset": columnInset,
       "@/lib/toast-offset": { watchComposerClearance() {} },
       "./model-selection": modelSelection,
+      "./browser-access": { createBrowserAccess: () => ({ watch: () => () => {} }) },
       "./panel-controller": { useCodingPanel: () => ({ refreshGit: () => {} }) },
       react: {
         useContext: (context: { current: unknown }) => context.current,

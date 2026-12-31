@@ -7,7 +7,7 @@ import { parseBrowserAction, runBrowserAction, webTarget } from "../browser/agen
 import { currentEntry, useBrowserStore } from "../browser/store.ts";
 
 const WEB_ACTIONS = new Set(["navigate", "reload", "snapshot", "find", "click", "type", "select", "scroll", "press", "tabs"]);
-const DISCONNECTED = "Browser access ended. Turn it on again to reconnect.";
+const DISCONNECTED = "Browser access ended.";
 const STALL_MS = 15_000;
 
 export async function connectCodingBrowser(
@@ -25,7 +25,7 @@ export async function connectCodingBrowser(
     void reader?.cancel().catch(() => undefined);
   };
   const unwatchPanel = useBrowserStore.subscribe((store, previous) => {
-    if (!store.open || store.chat !== chat) return link.abort();
+    if (store.chat !== chat || (!store.open && pending.size)) return link.abort();
     const { tabId, working, question } = agentChat(chat);
     if (!tabId || store.tabs === previous.tabs) return;
     const tab = store.tabs.find((item) => item.id === tabId);
@@ -70,6 +70,12 @@ export async function connectCodingBrowser(
       action.x !== undefined || action.y !== undefined
     ) throw new Error(DISCONNECTED);
     if (pending.has(action.id)) return;
+    const store = useBrowserStore.getState();
+    if (!store.open) store.openPanel();
+    if (!agentChat(chat).tabId) {
+      const front = store.tabs.find((tab) => tab.id === store.activeTabId);
+      if (front && webTarget(front, chat)) patchAgentChat(chat, { tabId: front.id });
+    }
     const controller = new AbortController();
     pending.set(action.id, controller);
     // Keep reading cancellation frames while the executor waits for an answer.
@@ -81,7 +87,7 @@ export async function connectCodingBrowser(
 
   try {
     const store = useBrowserStore.getState();
-    if (signal.aborted || store.chat !== chat || !store.open) return;
+    if (signal.aborted || store.chat !== chat) return;
     const response = await open(signal);
     if (!response.body || !response.headers.get("Content-Type")?.startsWith("text/event-stream"))
       throw new Error(DISCONNECTED);

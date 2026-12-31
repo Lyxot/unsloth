@@ -94,7 +94,7 @@ const FILL_QUIET_MAX_MS = 1_000;
 // A loaded page with no open request is done drawing; late content needs a request.
 const FILL_IDLE_QUIET_MS = 120;
 const PAGE_READY_MS = 4_000;
-const FILE_FRAME_TRY_MS = 1_500;
+const FRAME_READ_TRY_MS = 1_500;
 const READ_OPS = new Set(["snapshot", "find", "status", "describe", "locate"]);
 const POST_TIMEOUT_MS = 15_000;
 const EXPIRED = "Not done: the action ran out of time, likely waiting for the user to answer in the panel. Ask them before trying again.";
@@ -535,7 +535,7 @@ async function pageCall(tab: BrowserTab, request: Record<string, unknown>, signa
       }
     } else {
       // Short tries for reads only: they are safe to repeat.
-      const wait = currentEntry(tab).kind === "file" && READ_OPS.has(String(request.op)) ? FILE_FRAME_TRY_MS : undefined;
+      const wait = READ_OPS.has(String(request.op)) ? FRAME_READ_TRY_MS : undefined;
       reply = await requestFrameAgent(tab.id, command, undefined, wait);
       if (reply && !reply.installed && !signal?.aborted) reply = await requestFrameAgent(tab.id, fresh(), pageAgentSource(), wait);
     }

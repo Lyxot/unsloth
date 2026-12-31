@@ -89,7 +89,6 @@ export const usePanelRunSettings = create<{ open: (() => void) | null }>(() => (
 
 /** A route supplies its own views while the panel owns the tabs and their history. */
 export const WorkspacePanelContext = createContext<{
-  browserAccess?: ReactNode;
   launch: (tabId: string) => ReactNode;
   menu: (context: boolean) => ReactNode;
   title: (key: string) => string;

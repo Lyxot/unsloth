@@ -3017,7 +3017,7 @@ export const BrowserPanel = memo(function BrowserPanel({
       {/* No container-type on the section: before Safari 18.5 it sinks the tab strip under the macOS drag strip. */}
       <div className={cn(
         "browser-panel-body @container/browser relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--browser-surface)]",
-        workspace?.browserAccess && "overflow-y-auto",
+        workspace && "overflow-y-auto",
       )}>
         {open ? (
           <div
@@ -3047,7 +3047,6 @@ export const BrowserPanel = memo(function BrowserPanel({
           <BookmarksBar tab={activeTab} />
         )}
         {deviceWidth && !floating ? <DeviceBar /> : null}
-        {active && workspace?.browserAccess}
         {open ? <AgentBar activeTabId={activeTabId} /> : null}
         <div
           ref={setPageElement}
@@ -3055,7 +3054,7 @@ export const BrowserPanel = memo(function BrowserPanel({
           data-browser-new-tab={activeEntry?.kind === "newtab" || undefined}
           className={cn(
             "relative min-h-0 flex-1 overflow-hidden",
-            workspace?.browserAccess && !surfaceShown && !fileTab && "min-h-20",
+            workspace && !surfaceShown && !fileTab && "min-h-20",
             floatingFileControls ? "browser-file-page" : !floating && !surfaceShown && "border-t border-border/70",
             documentShown ? "bg-transparent" : "bg-background",
             deviceWidth && "bg-muted/60",
