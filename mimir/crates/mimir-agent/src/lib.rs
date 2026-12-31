@@ -599,18 +599,6 @@ impl Agent {
         self.model_runtime.capabilities(model)
     }
 
-    fn model_provider_id(&self, model: &str) -> mimir_types::Result<String> {
-        self.model_selection(model)
-            .or_else(|_| {
-                self.model
-                    .model
-                    .as_deref()
-                    .ok_or_else(|| MimirError::Provider("no model is configured".to_string()))
-                    .and_then(|primary| self.model_selection(primary))
-            })
-            .map(|selection| selection.provider_id)
-    }
-
     async fn provider_call_context(
         &self,
         operation_id: String,

@@ -137,10 +137,7 @@ pub(super) async fn emit_projected_context_snapshot(
 ) {
     let messages = agent.messages();
     let model = agent.model.model.as_deref().unwrap_or_default();
-    let context_window = agent.window();
-    let analysis = crate::context_analyzer::analyze_context(None, None, &messages, context_window);
-    let prompt =
-        crate::context_analyzer::reconcile_projected_prompt_tokens(&messages, context_window);
+    let (analysis, prompt) = agent.projected_context(&messages, None);
     emit_context_snapshot(agent, event_tx, turn, &messages, &analysis, prompt, model).await;
 }
 

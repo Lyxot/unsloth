@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use mimir_provider::{
     CompletionInstructions, CompletionOutcome, CompletionRequest, CompletionResponse,
-    CompletionStream, CompletionTerminal, StreamAccumulator,
+    CompletionStream, CompletionTerminal, StreamAccumulator, catalog::CatalogModel,
 };
 use mimir_types::{
     Message, MessageContent, MessageMetadata, MimirError, ProviderFailure, Result, StopReason,
@@ -17,7 +17,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Agent, ExecutionController, SessionMode,
-    contract::{AgentContractOptions, ContractBlock, RequestGuidance, render_agent_contract},
+    context_analyzer::{self, ContextAnalysis, ContextWindow, PromptTokenUsage},
+    contract::{AgentContractOptions, ContractBlock, ContractPrefix, RequestGuidance},
     events::{AgentControl, SessionEvent},
 };
 
@@ -88,17 +89,23 @@ pub(super) enum ModelAttemptError {
     },
 }
 
-pub(super) fn build_completion_request_with_prompt_context(
+fn contract_prefix(
     agent: &Agent,
-    messages: Vec<Message>,
-    request_guidance: Vec<RequestGuidance>,
-    mode: SessionMode,
-    execution: &ExecutionController,
+    selection: Option<&CatalogModel>,
     prompt_context: mimir_tools::prompt_context::PromptContextSnapshot,
-) -> Result<CompletionRequestBundle> {
-    let model = super::resolved_model(agent);
-    let last_answer = request_guidance.contains(&RequestGuidance::LastAnswer);
-
+) -> (
+    AgentContractOptions,
+    mimir_tools::ToolCatalogSnapshot,
+    ContractPrefix,
+) {
+    let options = AgentContractOptions {
+        provider: selection.map(|selected| selected.provider_id.clone()),
+        model: agent.model.model.clone(),
+        working_directory: Some(agent.runtime.tools.working_dir.display().to_string()),
+        role_prompt: non_empty_prompt(agent.prompts.role_prompt.as_deref()).map(str::to_string),
+        prompt_context,
+        ..Default::default()
+    };
     // Mode is enforced at call time, not here, so switching modes never changes the prompt prefix.
     let goal_run = agent
         .runtime
@@ -117,18 +124,74 @@ pub(super) fn build_completion_request_with_prompt_context(
         .iter()
         .map(|tool| tool.descriptor().contract().clone())
         .collect::<Vec<_>>();
-    let contract = render_agent_contract(
-        &contract_options_for_turn(
-            agent,
-            &messages,
-            request_guidance,
-            mode,
-            execution,
-            prompt_context.clone(),
-        ),
-        tool_contracts,
+    let prefix = ContractPrefix::render(&options, tool_contracts);
+    (options, tool_snapshot, prefix)
+}
+
+fn projected_context(
+    prefix: &ContractPrefix,
+    selection: Option<&CatalogModel>,
+    messages: &[Message],
+    prospective_user: Option<&Message>,
+) -> (ContextAnalysis, PromptTokenUsage) {
+    let window = selection
+        .map(|selected| ContextWindow::of(&selected.model))
+        .unwrap_or_default();
+    let analysis = context_analyzer::analyze_context_messages(
+        Some(&prefix.stable_instructions),
+        Some(&prefix.tool_json),
+        messages.iter().chain(prospective_user),
+        window,
     );
+    let usage = if let Some(selection) = selection {
+        context_analyzer::reconcile_prompt_tokens(
+            messages,
+            analysis.total_tokens,
+            &selection.provider_id,
+            &selection.model.id,
+            window,
+        )
+    } else {
+        context_analyzer::reconcile_prompt_tokens(&[], analysis.total_tokens, "", "", window)
+    };
+    (analysis, usage)
+}
+
+impl Agent {
+    pub(crate) fn projected_context(
+        &self,
+        messages: &[Message],
+        prospective_user: Option<&Message>,
+    ) -> (ContextAnalysis, PromptTokenUsage) {
+        let selection = self.model_selection(&super::resolved_model(self)).ok();
+        let (_, _, prefix) =
+            contract_prefix(self, selection.as_ref(), self.prompt_context.snapshot());
+        projected_context(&prefix, selection.as_ref(), messages, prospective_user)
+    }
+}
+
+pub(super) fn build_completion_request_with_prompt_context(
+    agent: &Agent,
+    messages: Vec<Message>,
+    request_guidance: Vec<RequestGuidance>,
+    mode: SessionMode,
+    execution: &ExecutionController,
+    prompt_context: mimir_tools::prompt_context::PromptContextSnapshot,
+) -> Result<CompletionRequestBundle> {
+    let model = super::resolved_model(agent);
+    let last_answer = request_guidance.contains(&RequestGuidance::LastAnswer);
     let model_selection = agent.model_selection(&model)?;
+    let (options, tool_snapshot, prefix) =
+        contract_prefix(agent, Some(&model_selection), prompt_context.clone());
+    let (_, usage) = projected_context(&prefix, Some(&model_selection), &messages, None);
+    let mut options = contract_options_for_turn(agent, request_guidance, mode, options);
+    options.dynamic_context.extend(execution_state::assemble(
+        agent,
+        execution,
+        &messages,
+        usage.used_prompt_tokens,
+    ));
+    let contract = prefix.finish(&options);
     let cache_policy = model_selection.model.cache_hints;
     let cache_affinity = crate::cache_affinity::for_request(
         crate::cache_affinity::CacheIdentity {
@@ -1039,11 +1102,9 @@ fn emit_session_stream_event(
 
 fn contract_options_for_turn(
     agent: &Agent,
-    messages: &[Message],
     request_guidance: Vec<RequestGuidance>,
     mode: SessionMode,
-    execution: &ExecutionController,
-    prompt_context: mimir_tools::prompt_context::PromptContextSnapshot,
+    options: AgentContractOptions,
 ) -> AgentContractOptions {
     let goal = agent
         .runtime
@@ -1052,11 +1113,6 @@ fn contract_options_for_turn(
         .and_then(|goal| goal.controller.snapshot());
     AgentContractOptions {
         mode,
-        provider: agent.model_provider_id(&super::resolved_model(agent)).ok(),
-        model: agent.model.model.clone(),
-        working_directory: Some(agent.runtime.tools.working_dir.display().to_string()),
-        role_prompt: non_empty_prompt(agent.prompts.role_prompt.as_deref()).map(str::to_string),
-        prompt_context,
         dynamic_context: {
             let mut context = plan_lifecycle_context(agent)
                 .into_iter()
@@ -1092,12 +1148,12 @@ fn contract_options_for_turn(
             {
                 context.push(ContractBlock::new("delegation", catalog.render()));
             }
-            context.extend(execution_state::assemble(agent, execution, messages));
             context
         },
 
         goal: goal.as_ref().map(crate::goal::prompt::execution),
         request_guidance,
+        ..options
     }
 }
 

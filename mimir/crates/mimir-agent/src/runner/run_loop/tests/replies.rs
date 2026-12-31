@@ -262,6 +262,136 @@ async fn a_reply_cut_inside_a_call_runs_the_complete_calls_before_it() {
 }
 
 #[tokio::test]
+async fn idle_usage_counts_the_same_stable_prompt_and_tools_as_the_request() {
+    let mut provider =
+        ReplyScriptProvider::new([reply(vec![answer("Done.")], StopReason::EndTurn)]);
+    provider.window = 8_192;
+    let agent = Arc::new(
+        Agent::builder()
+            .provider(provider.clone())
+            .role_prompt("Stay in this project. ".repeat(300))
+            .tool(mimir_tools::file_read::ReadFileTool)
+            .build()
+            .unwrap(),
+    );
+    let mut stream = agent.run_stream(RunInput::new("Describe the project."));
+    let mut last = None;
+    while let Some(event) = stream.next().await {
+        if let SessionEvent::Context(crate::ContextEvent::Snapshot(snapshot)) = event {
+            last = Some(snapshot);
+        }
+    }
+    let idle = last.unwrap();
+    let request = provider.requests().pop().unwrap();
+    let tools = serde_json::to_string(&request.tools).unwrap();
+    let estimate = |messages: &[Message]| {
+        crate::context_analyzer::analyze_context(
+            request.instructions.stable.as_deref(),
+            Some(&tools),
+            messages,
+            provider.window,
+        )
+    };
+    let expected = estimate(&agent.messages());
+    assert_eq!(idle.system_prompt_tokens, expected.system_prompt_tokens);
+    assert_eq!(
+        idle.tool_definitions_tokens,
+        expected.tool_definitions_tokens
+    );
+    assert!(!idle.usage.provider_confirmed);
+    assert_eq!(
+        idle.usage.used_prompt_tokens,
+        expected.total_tokens + expected.total_tokens / 10
+    );
+    let before_update = estimate(&request.messages[..1]).total_tokens;
+    let band = (before_update + before_update / 10) * 10 / provider.window * 10;
+    assert!(
+        crate::runner::retained_context::text(&request)
+            .contains(&format!("Context: about {band}%"))
+    );
+}
+
+#[tokio::test]
+async fn projected_usage_only_accepts_the_current_model_and_provider() {
+    let build = |provider: &str, model: &str| {
+        Arc::new(
+            Agent::builder()
+                .provider(CapturingProvider::with_input_tokens([], 7_000))
+                .execution_provider_id(provider)
+                .model(model)
+                .build()
+                .unwrap(),
+        )
+    };
+    let original = build("origin", "first");
+    run_agent(&original, RunInput::new("Hello")).await.unwrap();
+    let history = original.messages();
+    let sent_history = crate::context_analyzer::analyze_context(
+        None,
+        None,
+        &history[..history.len() - 1],
+        TEST_CONTEXT_WINDOW,
+    )
+    .total_tokens;
+    for (provider, model, same) in [
+        ("origin", "first", true),
+        ("origin", "second", false),
+        ("other", "first", false),
+    ] {
+        let next = build(provider, model);
+        next.restore_session_messages(&history);
+        let mut stream = next.run_stream(RunInput::new("Continue"));
+        let first = wait_for_stream_event(&mut stream, "usage", |e| {
+            matches!(e, SessionEvent::Context(crate::ContextEvent::Snapshot(_)))
+        })
+        .await;
+        let SessionEvent::Context(crate::ContextEvent::Snapshot(snapshot)) = first else {
+            unreachable!()
+        };
+        assert_eq!(snapshot.usage.provider_confirmed, same);
+        if same {
+            assert_eq!(
+                snapshot.usage.used_prompt_tokens,
+                7_000 + snapshot.conversation_history_tokens - sent_history
+            );
+        }
+        wait_for_stream_completion(&mut stream, "completion").await;
+    }
+}
+
+#[tokio::test]
+async fn a_short_retry_can_compact_a_previous_oversized_prompt() {
+    let mut provider =
+        ReplyScriptProvider::new([reply(vec![answer("Done.")], StopReason::EndTurn)]);
+    provider.window = 12_288;
+    let agent = Agent::builder()
+        .provider(provider.clone())
+        .memory(mimir_memory::JsonlSessionStore::temporary())
+        .role_prompt("Review the code. ".repeat(300))
+        .build()
+        .unwrap();
+    let first = run_agent(&agent, RunInput::new("x".repeat(42_376))).await;
+    assert!(matches!(first, Err(MimirError::ContextOverflow { .. })));
+    assert!(provider.requests().is_empty());
+    let retry = run_agent(&agent, RunInput::new("Try the smaller task."))
+        .await
+        .unwrap();
+    assert_eq!(retry.text(), "Done.");
+    let request = provider.requests().pop().unwrap();
+    assert!(
+        request.messages[0]
+            .model_text()
+            .starts_with("History processor:")
+    );
+    assert!(
+        request
+            .messages
+            .iter()
+            .any(|m| m.model_text().contains("Try the smaller task."))
+    );
+}
+
+#[tokio::test]
 async fn oversized_request_has_a_typed_context_diagnostic() {
     let prompt = " t x".repeat(10_000);
     for window in [8_192, 32_768] {

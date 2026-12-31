@@ -209,24 +209,44 @@ pub struct ContractRequestShape {
 #[must_use]
 pub fn render_agent_contract(
     opts: &AgentContractOptions,
-    mut tool_contracts: Vec<ToolContract>,
+    tool_contracts: Vec<ToolContract>,
 ) -> AgentContract {
-    tool_contracts.sort_by(|a, b| a.name.cmp(&b.name));
-    let stable = build_stable_prompt_blocks(opts, &tool_contracts).join("\n\n");
-    let runtime_context = build_runtime_sections(opts, build_prompt_context(&tool_contracts));
-    let tools = tool_contracts
-        .iter()
-        .map(ToolContract::to_definition)
-        .collect::<Vec<_>>();
-    let tool_json = serde_json::to_string(&tools).unwrap_or_default();
-    AgentContract {
-        request_shape: ContractRequestShape {
-            stable_prompt_hash: stable_hash(&stable),
-            tool_schema_hash: stable_hash(&tool_json),
-        },
-        stable_instructions: stable,
-        runtime_context,
-        tools,
+    ContractPrefix::render(opts, tool_contracts).finish(opts)
+}
+
+/// The context percentage is itself a runtime section. Count the prefix before building it.
+pub(crate) struct ContractPrefix {
+    pub(crate) stable_instructions: String,
+    pub(crate) tool_json: String,
+    tools: Vec<ToolDefinition>,
+    build_context: BuildPromptContext,
+}
+
+impl ContractPrefix {
+    pub(crate) fn render(opts: &AgentContractOptions, mut contracts: Vec<ToolContract>) -> Self {
+        contracts.sort_by(|a, b| a.name.cmp(&b.name));
+        let tools = contracts
+            .iter()
+            .map(ToolContract::to_definition)
+            .collect::<Vec<_>>();
+        Self {
+            stable_instructions: build_stable_prompt_blocks(opts, &contracts).join("\n\n"),
+            tool_json: serde_json::to_string(&tools).unwrap_or_default(),
+            tools,
+            build_context: build_prompt_context(&contracts),
+        }
+    }
+
+    pub(crate) fn finish(self, opts: &AgentContractOptions) -> AgentContract {
+        AgentContract {
+            request_shape: ContractRequestShape {
+                stable_prompt_hash: stable_hash(&self.stable_instructions),
+                tool_schema_hash: stable_hash(&self.tool_json),
+            },
+            stable_instructions: self.stable_instructions,
+            runtime_context: build_runtime_sections(opts, self.build_context),
+            tools: self.tools,
+        }
     }
 }
 
