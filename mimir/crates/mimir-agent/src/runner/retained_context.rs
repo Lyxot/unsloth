@@ -152,6 +152,14 @@ fn baseline(history: &[Message]) -> Option<BTreeMap<String, String>> {
     baseline
 }
 
+pub(crate) fn restored_runtime_context(history: &[Message], kept: &[Message]) -> Option<Message> {
+    let sections = baseline(history)?
+        .into_iter()
+        .map(|(name, content)| ContractBlock { name, content })
+        .collect();
+    pending_update(kept, sections)
+}
+
 pub(super) fn pending_update(history: &[Message], sections: Vec<ContractBlock>) -> Option<Message> {
     let baseline = baseline(history);
     let reset = baseline.is_none();
