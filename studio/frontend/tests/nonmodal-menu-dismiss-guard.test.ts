@@ -11,6 +11,7 @@ const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 
 const TAG_NAME = /^<([A-Za-z0-9_.]+)/;
 const GUARD = /<MenuDismissGuard\b(?=[^>]*\btriggerRef=\{)[^>]*\/>/;
+const CODE_PLUS = "features/coding/composer-actions.tsx <DropdownMenu>";
 
 const UNGUARDED = new Map<string, string>([
   [
@@ -33,6 +34,10 @@ const UNGUARDED = new Map<string, string>([
   [
     "features/chat/shared-composer.tsx <DropdownMenu>",
     "the compare composer's + panel, which behaves like the main one.",
+  ],
+  [
+    CODE_PLUS,
+    "like Chat, Code lets the click that closes the + panel reach its target.",
   ],
 ]);
 
@@ -171,4 +176,7 @@ test("the + panel lets the click that closes it land where it was aimed", () => 
     const src = readFileSync(path.join(SRC, file), "utf8");
     assert.doesNotMatch(src, /<MenuDismissGuard triggerRef=\{plusRef\}/);
   }
+  const code = nonModalMenus().find(({ id }) => id === CODE_PLUS);
+  assert.ok(code);
+  assert.doesNotMatch(code.body, GUARD);
 });

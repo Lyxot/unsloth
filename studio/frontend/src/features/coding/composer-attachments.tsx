@@ -52,7 +52,7 @@ export function CodingAttachments({ draft, model, disabled, focus }: {
                   preview={"data" in item ? (
                     <img src={imageSrc(item)} alt="" className="size-full bg-muted/50 object-contain" />
                   ) : "text" in item ? (
-                    <span aria-hidden className="block whitespace-pre-wrap break-words px-3 pt-2 font-mono text-[9px] leading-snug">{item.text.slice(0, 400)}</span>
+                    <span aria-hidden className="block whitespace-pre-wrap break-words px-3 pt-2 font-mono text-ui-9 leading-snug">{item.text.slice(0, 400)}</span>
                   ) : <Spinner className="mx-auto mt-7 size-5" />}
                 />
               </button>

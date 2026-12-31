@@ -14,6 +14,9 @@ import type {
   CodingConversation,
 } from "../src/features/coding/types.ts";
 import { memorySubmissionStorage } from "./coding-storage-fixture.ts";
+import { registerStoreStubResolver } from "./helpers/kit.ts";
+
+registerStoreStubResolver();
 
 /** Choose a folder, then Send from the landing: the only way to create. */
 function create(
@@ -193,6 +196,8 @@ test("opening another conversation, New, or a create from an open conversation n
   const landing = session.getSnapshot().draft;
   landing.syncText("for the landing only");
   landing.addImages([pixel]);
+  await landing.attach([new File(["private notes"], "notes.txt")]);
+  assert.equal(landing.getSnapshot().documents.length, 1);
   assert.equal(await session.openConversation("saved"), true);
   const opened = session.getSnapshot().draft;
   assert.notEqual(opened, landing);
@@ -200,6 +205,7 @@ test("opening another conversation, New, or a create from an open conversation n
     text: "",
     mentions: [],
     images: [],
+    documents: [],
     reading: [],
     attachmentErrors: [],
   });
