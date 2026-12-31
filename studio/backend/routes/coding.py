@@ -36,6 +36,7 @@ from core.coding_worktree import worktree_project
 from loggers import get_logger
 from models.model_load_config import ModelLoadConfig
 from utils.account_context import current_account, current_account_id
+from utils.lazy_model import BaseModel as LazyBaseModel
 from utils.paths import studio_root
 
 logger = get_logger(__name__)
@@ -631,12 +632,12 @@ def _local_serving(
     raise HTTPException(403, "The local model session for this request has ended.")
 
 
-class MemoryPreference(BaseModel):
+class MemoryPreference(LazyBaseModel):
     model_config = ConfigDict(extra = "forbid", strict = True)
     thread_enabled: bool
 
 
-class MemoryAction(BaseModel):
+class MemoryAction(LazyBaseModel):
     model_config = ConfigDict(extra = "forbid", strict = True)
     incarnation: str = Field(min_length = 1, max_length = 128)
     conversation_id: str = Field(min_length = 1, max_length = 128)
