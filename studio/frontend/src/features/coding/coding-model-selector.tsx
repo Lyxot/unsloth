@@ -42,6 +42,7 @@ import { useCodingRunSettings, useRunSettingsHost } from "./run-settings-state";
 import { useLocalModel } from "./use-local-model";
 import {
   codingSelectionCatalog,
+  enabledReasoning,
   findCodingModel,
   findLocalPickerChoice,
   findResidentLocalChoice,
@@ -284,10 +285,7 @@ export function CodingModelSelector({
   const reasoningValue = pickerSelected
     ? (configuration?.reasoning ?? pickerSelected.model.default_reasoning ?? "")
     : "";
-  const reasoningOn =
-    (pickerSelected?.model.default_reasoning !== "off"
-      ? pickerSelected?.model.default_reasoning
-      : null) ?? levels.find((value) => value !== "off");
+  const reasoningOn = enabledReasoning(pickerSelected?.model);
   const thinkingToggle = Boolean(
     localLoaded &&
       local.status?.supports_reasoning &&
@@ -565,7 +563,10 @@ export function CodingModelSelector({
       id: identity ?? "",
       ggufVariant: identity ? (localChoice?.quant ?? null) : null,
       loaded: localLoaded,
-      placeholder: pickerSelected?.model.name ?? "Select model",
+      placeholder: pickerSelected?.model.name ??
+        (!adoptResident && localChoice && local.residency.state === "unloaded"
+          ? selected?.model.name ?? "Select model"
+          : "Select model"),
       config: loadedConfig,
       operation: catalogPending
         ? "catalog"
@@ -617,7 +618,7 @@ export function CodingModelSelector({
                 if (local.status?.reasoning_always_on || !reasoningOn) return;
                 void apply({
                   reasoning: enabled ? reasoningOn : "off",
-                  ...(!enabled ? { preserve_thinking: false } : {}),
+                  ...(!enabled && preserveDefault != null ? { preserve_thinking: false } : {}),
                 });
               },
             }
@@ -627,7 +628,7 @@ export function CodingModelSelector({
         onChange: (reasoning) => {
           void apply({
             reasoning,
-            ...(reasoning === "off" &&
+            ...(reasoning === "off" && preserveDefault != null &&
             configuration?.provider === "studio-local"
               ? { preserve_thinking: false }
               : {}),

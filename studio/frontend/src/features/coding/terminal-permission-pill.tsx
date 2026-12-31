@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
-import { translate, useT } from "@/i18n";
+import { translate } from "@/i18n";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useFullAccessAllowed } from "@/features/auth";
 import { FullAccessConfirmContent, type PermissionMode } from "@/features/chat";
-import { PERMISSION_MODE_OPTIONS } from "@/features/chat/permission-mode-select";
+import { PERMISSION_MODE_OPTIONS, PermissionModeItemContent } from "@/features/chat/permission-mode-select";
 import { Lock, Unlock } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { ProjectPermissions } from "./new-conversation-memory";
 import { readFolderSandbox } from "./api";
 import {
   type CodingRun,
@@ -39,19 +42,19 @@ const UNSANDBOXED: Partial<Record<PermissionMode, string>> = {
 
 const UNCONTAINED = "Ask except for pwd and ls, since this folder can't be sandboxed";
 
-/** True once Studio says a computer with a sandbox cannot use it for this folder. */
-function useUncontained(folder: string | null) {
-  const [uncontained, setUncontained] = useState<string | null>(null);
+function useFolderSandbox(folder: string | null) {
+  const [result, setResult] = useState<{ folder: string; sandboxed: boolean | null }>();
   useEffect(() => {
     if (!folder) return;
     const request = new AbortController();
-    readFolderSandbox(folder, request.signal).then(
-      (sandboxed) => setUncontained(sandboxed ? null : folder),
-      () => {},
-    );
+    const finish = (sandboxed: boolean | null) => {
+      if (!request.signal.aborted) setResult({ folder, sandboxed });
+    };
+    setResult(undefined);
+    readFolderSandbox(folder, request.signal).then(finish, () => finish(null));
     return () => request.abort();
   }, [folder]);
-  return folder !== null && uncontained === folder;
+  return result?.folder === folder ? result.sandboxed : undefined;
 }
 
 const FOOTER_ITEM =
@@ -83,6 +86,7 @@ export function TerminalPermissionMenu({
   disabled,
   onChange,
   onEditsChange,
+  onRemember,
   onOpen,
   confirmRequested,
   onCloseRequest,
@@ -99,14 +103,19 @@ export function TerminalPermissionMenu({
   disabled?: boolean;
   onChange: (mode: PermissionMode) => void;
   onEditsChange?: (edits: "ask" | "allow") => void;
+  onRemember?: (permissions: ProjectPermissions) => void;
   onOpen?: () => void;
   confirmRequested?: boolean;
   onCloseRequest?: () => void;
 }) {
   const fullAccessAllowed = useFullAccessAllowed() && mode !== null;
   const [confirm, setConfirm] = useState(false);
-  const uncontained = useUncontained(hasSandbox ? folder : null);
-  const sandboxed = hasSandbox && !uncontained;
+  const checked = useFolderSandbox(hasSandbox ? folder : null);
+  const sandboxed = hasSandbox && checked === true;
+  const uncontained = hasSandbox && checked === false;
+  const labelSandbox = !hasSandbox || uncontained ? "Direct execution"
+    : sandboxed ? "Project sandbox"
+    : checked === null ? "Sandbox unknown" : "Checking sandbox…";
   const close = () => {
     setConfirm(false);
     onCloseRequest?.();
@@ -115,7 +124,6 @@ export function TerminalPermissionMenu({
   useEffect(() => {
     if ((disabled || !fullAccessAllowed) && confirmRequested) onCloseRequest?.();
   }, [disabled, fullAccessAllowed, confirmRequested, onCloseRequest]);
-  const t = useT();
   const { label, Icon } = permissionsLabel(mode, edits, allowEditsUntilGoalEnds);
 
   return (
@@ -148,7 +156,12 @@ export function TerminalPermissionMenu({
         >
           {mode && (
             <>
-              <DropdownMenuLabel>Commands</DropdownMenuLabel>
+              <DropdownMenuLabel className="flex items-center justify-between">
+                Commands
+                <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-normal text-muted-foreground">
+                  {mode === "full" ? "Full access" : labelSandbox}
+                </span>
+              </DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 value={mode}
                 onValueChange={(value) => {
@@ -162,20 +175,20 @@ export function TerminalPermissionMenu({
                   ({ value }) =>
                     (value !== "full" || fullAccessAllowed) &&
                     (value !== "off" || sandboxed || mode === "off"),
-                ).map(({ value, labelKey }) => (
+                ).map((option) => (
                   <DropdownMenuRadioItem
-                    key={value}
-                    value={value}
-                    className="items-start"
+                    key={option.value}
+                    value={option.value}
+                    className={`items-start gap-2 py-2 ${mode === option.value ? "font-medium" : ""} ${option.value === "full" ? "menu-item-full-access" : ""}`}
                   >
-                    <span className="flex flex-col">
-                      <span>{t(labelKey)}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {uncontained && (value === "auto" || value === "off")
-                          ? UNCONTAINED
-                          : (!sandboxed && UNSANDBOXED[value]) || TERMINAL_DETAIL[value]}
-                      </span>
-                    </span>
+                    <PermissionModeItemContent
+                      option={option}
+                      description={uncontained && (option.value === "auto" || option.value === "off")
+                        ? UNCONTAINED
+                        : hasSandbox && checked == null && (option.value === "auto" || option.value === "off")
+                          ? "Command approval depends on sandbox availability"
+                          : (!sandboxed && UNSANDBOXED[option.value]) || TERMINAL_DETAIL[option.value]}
+                    />
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
@@ -200,6 +213,14 @@ export function TerminalPermissionMenu({
                   </span>
                 </span>
               </DropdownMenuCheckboxItem>
+            </>
+          )}
+          {onRemember && mode && mode !== "full" && edits && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => onRemember({ terminalMode: mode, askBeforeEdits: edits === "ask" })}>
+                Use for new project chats
+              </DropdownMenuItem>
             </>
           )}
         </DropdownMenuContent>
@@ -230,6 +251,7 @@ export function TerminalPermissionPill({
   state,
   conversationId,
   commandsAvailable,
+  onRemember,
   sandboxed,
   folder,
 }: {
@@ -237,6 +259,7 @@ export function TerminalPermissionPill({
   state: CodingRunState;
   conversationId: string;
   commandsAvailable: boolean;
+  onRemember: (permissions: ProjectPermissions) => void;
   sandboxed?: boolean;
   folder: string;
 }) {
@@ -299,6 +322,7 @@ export function TerminalPermissionPill({
         control.kind === "changing" || Boolean(codingModeControlReason(state))
       }
       onOpen={() => void refresh()}
+      onRemember={onRemember}
       onChange={(terminal) => void change({ terminal })}
       onEditsChange={(edits) =>
         void change(current.allowEditsUntilGoalEnds

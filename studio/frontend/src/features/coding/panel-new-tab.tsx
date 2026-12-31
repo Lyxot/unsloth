@@ -13,6 +13,7 @@ import {
   nextSuggestion,
 } from "@/features/browser/new-tab-controls";
 import { useT } from "@/i18n";
+import { useSettingsDialogStore } from "@/features/settings/stores/settings-dialog-store";
 import { ChevronDownStandardIcon, ChevronUpStandardIcon } from "@/lib/chevron-icons";
 import { FilterHorizontalCircleIcon } from "@/lib/hugeicons-derived";
 import {
@@ -163,9 +164,9 @@ export function useCodingTiles(host: PanelHost): LauncherTile<TileId>[] {
     tile(
       "agents",
       "Agents",
-      opener({ kind: "agents" }, Boolean(host.children)),
+      opener({ kind: "agents" }, !host.agentsHint),
       "Subagents and runs",
-      "Start a conversation to run subagents",
+      host.agentsHint ?? undefined,
     ),
     tile(
       "browser",
@@ -452,13 +453,26 @@ export function CodingNewTab({
           />
         </div>
         {host.recent.length > 0 && <Recents host={host} />}
-        <NewTabToggle
-          icon={BotIcon}
-          title="Auto-open subagents"
-          description="Show a subagent in this panel when it starts"
-          checked={openAgents}
-          onCheckedChange={setOpenAgents}
-        />
+        {host.agentsHint ? (
+          <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+            <p>{host.agentsHint}</p>
+            <button
+              type="button"
+              className="cursor-pointer font-medium text-foreground underline-offset-4 hover:underline"
+              onClick={() => useSettingsDialogStore.getState().openDialog("coding-models")}
+            >
+              {t("settings.codingAgent.profile.open")}
+            </button>
+          </div>
+        ) : (
+          <NewTabToggle
+            icon={BotIcon}
+            title={t("settings.codingAgent.profile.autoOpen")}
+            description={t("settings.codingAgent.profile.autoOpenHint")}
+            checked={openAgents}
+            onCheckedChange={setOpenAgents}
+          />
+        )}
       </div>
     </div>
   );

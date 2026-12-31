@@ -4631,6 +4631,8 @@ html[data-chat-font] .aui-root {
 		background-color: color-mix(in oklab, var(--destructive) 10%, transparent) !important;
 	}
 	/* Must follow the hover ink; the unscoped selectors cover Run settings. */
+	[data-slot="dropdown-menu-radio-item"].menu-item-full-access,
+	[data-slot="dropdown-menu-radio-item"].menu-item-full-access *,
 	:is([data-slot="dropdown-menu-item"], [data-slot="context-menu-item"]).menu-item-full-access,
 	:is([data-slot="dropdown-menu-item"], [data-slot="context-menu-item"]).menu-item-full-access *,
 	.unsloth-plus-menu :is([data-slot="dropdown-menu-item"], [data-slot="context-menu-item"]).menu-item-full-access,

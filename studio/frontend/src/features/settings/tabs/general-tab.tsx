@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import { OVERLAP_KEY } from "@/features/coding/project-overlap-prefs";
+import { PERMISSIONS_KEY } from "@/features/coding/new-conversation-memory";
 import { resetChatBackground } from "@/features/chat-background";
 import { Button } from "@/components/ui/button";
 import {
@@ -137,6 +139,8 @@ const UPDATE_REMINDER_CHANNELS: {
 
 // Keys cleared by "Reset all local preferences". NEVER add auth/session keys: it would log the user out.
 const PREFS_KEYS: string[] = [
+  PERMISSIONS_KEY,
+  OVERLAP_KEY,
   "theme",
   "palette",
   "unsloth_appearance_customization",

@@ -30,6 +30,9 @@ function openSearch() {
       ...shared,
       "@/lib/chevron-icons": {},
       "@/features/browser/new-tab-controls": controls,
+      "@/features/settings/stores/settings-dialog-store": {
+        useSettingsDialogStore: { getState: () => ({ openDialog: (tab: string) => opened.push(tab) }) },
+      },
       "@/i18n": { useT: () => (key: string) => key },
       "@/lib/hugeicons-derived": {},
       "./run-settings-state": { useCodingRunSettings: () => null },
@@ -37,7 +40,7 @@ function openSearch() {
       "@/features/browser/address": {},
       "@/features/browser/store": { useBrowserStore: () => 0 },
       "@/features/browser/open-tiles-store": { createOpenTilesStore: () => ({}) },
-      "@/features/browser/surface-tab": {},
+      "@/features/browser/surface-tab": { TileLaunchers: "TileLaunchers" },
       "./activity-model": activity,
       "./browser-address": address,
       "./child-types": {},
@@ -54,6 +57,7 @@ function openSearch() {
   );
   const opened: unknown[] = [];
   const host = {
+    agentsHint: null as string | null,
     files: { root: "/project" },
     recent: [],
     panel: { open: (target: unknown) => opened.push(target) },
@@ -66,8 +70,25 @@ function openSearch() {
     currentTarget: { blur: () => input().onBlur() },
     preventDefault() {},
   });
-  return { page, input, key, reject, opened };
+  return { page, input, key, reject, opened, host };
 }
+
+test("Agents points to settings while disabled and opens when available", async () => {
+  const { page, host, opened } = openSearch();
+  const agents = () => page.find("TileLaunchers")[0].props.tiles.find(
+    (tile: { id: string }) => tile.id === "agents",
+  );
+  host.agentsHint = "Subagents off";
+  await page.settle();
+  assert.equal(agents().run, null);
+  assert.equal(agents().hint, host.agentsHint);
+  page.find("button", { children: "settings.codingAgent.profile.open" })[0].props.onClick();
+  host.agentsHint = null;
+  await page.settle();
+  agents().run();
+  assert.deepEqual(opened, ["coding-models", { kind: "agents" }]);
+  page.close();
+});
 
 test("Enter never opens the previous file while a search is pending or failed", async () => {
   const { page, input, key, reject, opened } = openSearch();

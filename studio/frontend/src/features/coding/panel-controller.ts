@@ -69,6 +69,7 @@ export interface PanelHost {
   run: CodingRun | null;
   files: ProjectFiles | null;
   children: ChildView | null;
+  agentsHint: string | null;
   activityRunning: boolean;
   agentsRunning: boolean;
   git: {

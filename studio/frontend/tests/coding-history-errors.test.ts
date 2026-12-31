@@ -9,6 +9,7 @@ import * as historyScroll from "../src/features/coding/history-scroll.ts";
 import { createInputDraft } from "../src/features/coding/input.ts";
 import * as columnInset from "../src/components/assistant-ui/composer-column-inset.ts";
 import * as modelSelection from "../src/features/coding/model-selection.ts";
+import * as overlapPrefs from "../src/features/coding/project-overlap-prefs.ts";
 import * as runSession from "../src/features/coding/run-session.ts";
 import type { NativeState, RunApi } from "../src/features/coding/run-types.ts";
 import * as transcriptModel from "../src/features/coding/transcript-model.ts";
@@ -187,6 +188,8 @@ test("main history ignores unrelated run errors and retains paging recovery afte
       "@/hooks/use-ui-space-scale": { useUiSpaceScale: () => 1 },
       "@/components/assistant-ui/composer-column-inset": columnInset,
       "@/lib/toast-offset": { watchComposerClearance() {} },
+      "@/lib/toast": { toast: { error: assert.fail } },
+      "./project-overlap-prefs": overlapPrefs,
       "./model-selection": modelSelection,
       "./panel-controller": { useCodingPanel: () => ({ refreshGit: () => {} }) },
       react: {

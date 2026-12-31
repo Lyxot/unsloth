@@ -6,6 +6,8 @@ import { useExternalProvidersStore } from "@/features/chat";
 import { composerColumnInset, readViewportBox } from "@/components/assistant-ui/composer-column-inset";
 import { Button } from "@/components/ui/button";
 import { useUiSpaceScale } from "@/hooks/use-ui-space-scale";
+import { toast } from "@/lib/toast";
+import { overlapAllowed, updateOverlap } from "./project-overlap-prefs";
 import { watchComposerClearance } from "@/lib/toast-offset";
 import {
   AssistantRuntimeProvider,
@@ -285,7 +287,15 @@ export function CodingSurface({
       conversationId,
       createCodingRunApi(conversationGeneration),
       undefined,
-      { onRuntimeLost, projectTerminal: Boolean(cwd), disabledProviders: () => useExternalProvidersStore.getState().disabledProviders },
+      {
+        onRuntimeLost,
+        projectTerminal: Boolean(cwd),
+        disabledProviders: () => useExternalProvidersStore.getState().disabledProviders,
+        overlapAllowed,
+        rememberOverlap(cwd) {
+          if (!updateOverlap(cwd)) toast.error("Couldn't save the project warning preference.");
+        },
+      },
     );
   });
   useEffect(() => {
@@ -577,7 +587,7 @@ export function CodingSurface({
             state.uncertainCommand ||
             state.storageError,
         )}
-        onContinue={() => void run?.continueOverlap()}
+        onContinue={(remember) => void run?.continueOverlap(remember)}
         onCancel={() => run?.cancelOverlap()}
         onCloseFocus={() =>
           requestAnimationFrame(() => {

@@ -343,6 +343,32 @@ export function useSandboxCapability(enabled: boolean): SandboxCapability | null
   return enabled ? capability : null;
 }
 
+export function PermissionModeItemContent({
+  option, description,
+}: {
+  option: (typeof PERMISSION_MODE_OPTIONS)[number];
+  description: string;
+}) {
+  const t = useT();
+  return (
+    <>
+      <option.icon
+        className={cn(
+          "permission-mode-icon mt-[calc(0.14rem*var(--ui-font-scale,1))] size-[calc(var(--ui-icon-size)*1.15)] shrink-0",
+          option.value === "ask" && "scale-[0.94]",
+        )}
+        strokeWidth={2}
+      />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-ui-13 leading-tight">{t(option.labelKey)}</span>
+        <span className="text-xs font-normal leading-snug text-muted-foreground">
+          {description}
+        </span>
+      </span>
+    </>
+  );
+}
+
 export function PermissionModeMenuItems({
   onRequestFullAccess,
 }: {
@@ -373,19 +399,7 @@ export function PermissionModeMenuItems({
             option.value === "full" && "menu-item-full-access",
           )}
         >
-          <option.icon
-            className={cn(
-              "permission-mode-icon mt-[calc(0.14rem*var(--ui-font-scale,1))] size-[calc(var(--ui-icon-size)*1.15)] shrink-0",
-              option.value === "ask" && "scale-[0.94]",
-            )}
-            strokeWidth={2}
-          />
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-ui-13 leading-tight">{t(option.labelKey)}</span>
-            <span className="text-xs font-normal leading-snug text-muted-foreground">
-              {t(option.descriptionKey)}
-            </span>
-          </span>
+          <PermissionModeItemContent option={option} description={t(option.descriptionKey)} />
           {permissionMode === option.value ? (
             <HugeiconsIcon
               icon={MenuTickIcon}

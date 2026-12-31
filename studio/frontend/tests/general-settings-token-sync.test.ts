@@ -117,6 +117,8 @@ function generalTab(initialToken: string) {
       ),
     },
     "@/features/chat-background": { resetChatBackground: async () => true },
+    "@/features/coding/project-overlap-prefs": { OVERLAP_KEY: "overlap" },
+    "@/features/coding/new-conversation-memory": { PERMISSIONS_KEY: "permissions" },
     "@/features/chat/utils/always-allow-storage": { forgetAlwaysAllowed: noop },
     "@/features/chat/stores/sidebar-organization-keys": {
       SIDEBAR_ORGANIZATION_STORAGE_KEY: "sidebar-order",

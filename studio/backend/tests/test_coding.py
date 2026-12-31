@@ -42,6 +42,60 @@ def coding_app(monkeypatch, tmp_path):
     }
 
 
+def test_profile_windows_lock_uses_native_paths():
+    from core.coding_profile import _windows_key
+    for plain, verbatim in (
+        (r"C:\agent\settings.json", r"\\?\C:\agent\settings.json"),
+        (r"\\host\share\settings.json", r"\\?\UNC\host\share\settings.json"),
+    ):
+        assert _windows_key(plain) == _windows_key(verbatim) == verbatim.encode("utf-16-le")
+
+
+@pytest.mark.asyncio
+async def test_profile_preserves_private_and_concurrent_settings(coding_app, tmp_path, monkeypatch):
+    from core.coding_profile import _writer
+
+    app, headers = coding_app
+    monkeypatch.setenv("MIMIR_CODING_AGENT_DIR", str(tmp_path))
+    path = tmp_path / "settings.json"
+    async with httpx.AsyncClient(
+        transport = httpx.ASGITransport(app = app), headers = headers, base_url = "http://test/api/coding/"
+    ) as client:
+        initial = await client.get("profile")
+        assert initial.json()["subagents"] == {"enabled": False, "maxConcurrent": 4}
+        assert not path.exists()
+        path.write_text(
+            '{"runtime":{"other":"private"},"subagents":{"widget":"off","maxConcurrent":3}}'
+        )
+        with _writer(path.resolve()):
+            refused = await client.patch("profile", json = {"subagents": {"maxConcurrent": 2}})
+            assert refused.status_code in (409, 503)
+        updated = await client.patch("profile", json = {"subagents": {"enabled": True}})
+        assert updated.json()["subagents"] == {"enabled": True, "maxConcurrent": 3}
+        assert "private" not in updated.text
+        assert json.loads(path.read_text()) == {
+            "subagents": {"enabled": True, "maxConcurrent": 3, "widget": "off"},
+            "runtime": {"other": "private"},
+        }
+
+
+@pytest.mark.asyncio
+async def test_profile_invalid_changes_leave_file_intact(coding_app, tmp_path, monkeypatch):
+    app, headers = coding_app
+    monkeypatch.setenv("MIMIR_CODING_AGENT_DIR", str(tmp_path))
+    path = tmp_path / "settings.json"
+    async with httpx.AsyncClient(
+        transport = httpx.ASGITransport(app = app), headers = headers, base_url = "http://test/api/coding/"
+    ) as client:
+        for invalid in ({"maxConcurrent": 0}, {"enabled": "true"}, {"unknown": True}):
+            assert (await client.patch("profile", json = {"subagents": invalid})).status_code == 422
+        assert not path.exists()
+        path.write_text('{"subagents":"private"}')
+        error = await client.patch("profile", json = {"runtime": {"webTools": True}})
+        assert error.status_code == 409 and "private" not in error.text
+        assert path.read_text() == '{"subagents":"private"}'
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "method,path,body",

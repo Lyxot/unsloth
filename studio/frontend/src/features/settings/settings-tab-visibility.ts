@@ -10,6 +10,7 @@ export const OWNER_ONLY_SETTINGS_TABS: ReadonlySet<SettingsTab> = new Set<Settin
   "agents",
   // Code is restricted to the installation owner.
   "coding-models",
+  "coding-workspace",
   "coding-skills",
   "coding-mcp",
   "computer-use",

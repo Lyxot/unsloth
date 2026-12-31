@@ -10,7 +10,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { ContextUsageBar } from "@/features/chat";
+import { ContextUsageBar, useChatPreferencesStore } from "@/features/chat";
 import { CHAT_MENU_TRIGGER } from "@/features/chat/components/chat-header-menu";
 import {
   SummaryRow,
@@ -107,7 +107,8 @@ export function CodingPanelToggle() {
 export function CodingContextUsage({ run }: { run: CodingRun | null }) {
   const state = useRunState(run);
   const usage = toContextUsage(state?.native?.usage);
-  if (!usage) return null;
+  const visible = useChatPreferencesStore((s) => s.showContextWindowUsage);
+  if (!visible || !usage) return null;
   return (
     <ContextUsageBar
       used={usage.used}

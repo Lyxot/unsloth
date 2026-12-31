@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import { toast } from "@/lib/toast";
+import { PERMISSIONS_KEY, type ProjectPermissions } from "./new-conversation-memory";
 import { useCodingAccess } from "@/features/auth/coding-access";
 import { useExternalProvidersStore } from "../chat/stores/external-providers-store";
 import { useChatPreferencesStore } from "../chat/stores/chat-preferences-store";
 import { changePermissions } from "./terminal-permissions";
-import { codingApi, codingRuntimeApi, createCodingRunApi } from "./api";
+import { codingApi, codingRuntimeApi, createCodingRunApi, readCodingCatalog } from "./api";
 import { createRuntimeMaintenance } from "./runtime-maintenance";
 import { createCodingSession } from "./session";
 
@@ -19,6 +21,7 @@ export function inspectFreshRuntime() {
 }
 
 export const codingSession = createCodingSession(codingApi, {
+  readCatalog: readCodingCatalog,
   onOpened: inspectFreshRuntime,
   disabledProviders: () => useExternalProvidersStore.getState().disabledProviders,
   terminalAvailable: () => codingMaintenance.getSnapshot().status?.terminal_permissions !== "unavailable",
@@ -34,6 +37,23 @@ export const codingSession = createCodingSession(codingApi, {
     return confirmed.notice;
   },
 });
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key === PERMISSIONS_KEY) codingSession.refreshProjectPermissions();
+  });
+}
+
+export function rememberProjectPermissions(permissions: ProjectPermissions) {
+  if (codingSession.saveProjectPermissions(permissions)) {
+    toast.success("Saved permissions for new project chats.", {
+      position: "bottom-center",
+      duration: 2500,
+    });
+  } else {
+    toast.error("Couldn’t save project permissions. Check that local storage is available and try again.");
+  }
+}
 
 useCodingAccess.subscribe(({ enabled }, previous) => {
   if (previous.enabled && !enabled) {

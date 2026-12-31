@@ -236,7 +236,8 @@ export async function readFolderSandbox(path: string, signal: AbortSignal): Prom
   const query = new URLSearchParams({ path });
   const response = await codingRequest(`/projects/sandbox?${query}`, { signal, cache: "no-store" });
   const data: { sandboxed?: unknown } = await response.json();
-  return data.sandboxed !== false;
+  if (typeof data.sandboxed !== "boolean") throw new Error("Sandbox status unavailable.");
+  return data.sandboxed;
 }
 
 /** Best effort: null when the chat is not hosted or its checkout cannot be read. */
@@ -274,6 +275,27 @@ export async function readCodingCatalog(
     cache: "no-store",
   });
   return await response.json();
+}
+
+export type CodingProfile = {
+  subagents: { enabled: boolean; maxConcurrent: number };
+  runtime: { webTools: boolean; webSearchProvider: "parallel" | "exa" | "firecrawl" };
+};
+
+export type CodingProfilePatch = { [K in keyof CodingProfile]?: Partial<CodingProfile[K]> };
+
+export async function readCodingProfile(signal: AbortSignal): Promise<CodingProfile> {
+  const response = await codingRequest("/profile", { signal, cache: "no-store" });
+  return response.json();
+}
+
+export async function saveCodingProfile(patch: CodingProfilePatch): Promise<CodingProfile> {
+  const response = await codingRequest("/profile", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  return response.json();
 }
 
 export type SummaryTarget = { provider: string; model: string; thinking_effort?: string } | null;

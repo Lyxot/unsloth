@@ -153,6 +153,8 @@ const TAB_LOADERS = {
     import("./tabs/agents-tab").then((m) => ({ default: m.AgentsTab })),
   "coding-models": () =>
     import("./tabs/coding-models-tab").then((m) => ({ default: m.CodingModelsTab })),
+  "coding-workspace": () =>
+    import("./tabs/coding-workspace-tab").then((m) => ({ default: m.CodingWorkspaceTab })),
   "coding-skills": () =>
     import("./tabs/coding-skills-tab").then((m) => ({ default: m.CodingSkillsTab })),
   "coding-mcp": () =>
@@ -329,6 +331,12 @@ const TABS: TabDef[] = [
     category: "coding-agent",
   },
   {
+    id: "coding-workspace",
+    labelKey: "settings.codingAgent.workspace.title",
+    icon: Settings01Icon,
+    category: "coding-agent",
+  },
+  {
     id: "coding-skills",
     labelKey: "settings.tabs.codingSkills",
     icon: Scroll01Icon,
@@ -452,6 +460,7 @@ export const SETTINGS_NAV_GROUPS: {
       "resources",
       "chat",
       "coding-models",
+      "coding-workspace",
       "coding-skills",
       "coding-mcp",
       "personalization",
@@ -841,6 +850,7 @@ export function SettingsDialog() {
     "remote-lan": null,
     agents: null,
     "coding-models": null,
+    "coding-workspace": null,
     "coding-skills": null,
     "coding-mcp": null,
     debugging: null,
@@ -1123,7 +1133,7 @@ export function SettingsDialog() {
                   <button
                     type="button"
                     onClick={clearSearch}
-                    aria-label={t("settings.dialog.closeAriaLabel")}
+                    aria-label={t("settings.dialog.clearSearch")}
                     className="absolute top-1/2 right-[calc(12.5px*var(--ui-space-scale,1))] flex size-4 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
                   >
                     <HugeiconsIcon icon={CancelCircleIcon} className="size-4" />

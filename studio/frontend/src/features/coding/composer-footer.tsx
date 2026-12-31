@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { useCodingPanel } from "./panel-controller";
 import { projectName } from "./project-name";
 import type { CodingRun, CodingRunState } from "./run-session";
+import { rememberProjectPermissions } from "./shared-session";
 import { TerminalPermissionPill } from "./terminal-permission-pill";
 
 function WorkspaceBreadcrumb({ cwd, picker }: { cwd: string | null; picker?: ReactNode }) {
@@ -75,6 +76,7 @@ export function ComposerFooter({
       {draftPermissions ??
         (cwd && conversationId && run && state && (
           <TerminalPermissionPill
+            onRemember={rememberProjectPermissions}
             run={run}
             state={state}
             conversationId={conversationId}

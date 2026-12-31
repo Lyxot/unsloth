@@ -29,8 +29,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { useStatusCardPrefs } from "./panel-prefs";
 import { approvalWording } from "./approval";
 import { CommitMenu } from "./commit-box";
 import { duration, shortDuration, tokenCount } from "./format";
@@ -59,24 +58,6 @@ import {
   panelTabId,
   toApproval,
 } from "./workspace-model";
-
-const useStatusCardPrefs = create<{
-  pinned: boolean;
-  setPinned: (pinned: boolean) => void;
-}>()(
-  persist(
-    (set) => ({ pinned: false, setPinned: (pinned) => set({ pinned }) }),
-    {
-      name: "unsloth_coding_status_card",
-      partialize: (state) => ({ pinned: state.pinned }),
-      merge: (persisted, current) => ({
-        ...current,
-        pinned:
-          (persisted as { pinned?: unknown } | undefined)?.pinned === true,
-      }),
-    },
-  ),
-);
 
 /** Whether the card is pinned open, so the transcript can make room for it. */
 export const useStatusCardPinned = () =>

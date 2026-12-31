@@ -299,11 +299,11 @@ test("coding route stays authenticated and excludes general-chat execution and t
   }
 });
 
-test("new conversation preferences store only where and with which model work starts", () => {
+test("new conversation preferences store only project, model and permission choices", () => {
   const memory = source("../src/features/coding/new-conversation-memory.ts");
   assert.deepEqual(
     [...memory.matchAll(/KEY = "([^"]+)"/g)].map((match) => match[1]),
-    ["unsloth_coding_project", "unsloth_coding_model"],
+    ["unsloth_coding_project_permissions", "unsloth_coding_project", "unsloth_coding_model", "unsloth_coding_default_model"],
   );
 });
 

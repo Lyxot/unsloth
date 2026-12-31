@@ -55,6 +55,7 @@ import {
 import { LauncherItems, PanelShortcuts } from "./panel-chrome";
 import { useCodingPanelPrefs } from "./panel-prefs";
 import { panelViews } from "./panel-views";
+import { useT } from "@/i18n";
 import { type ReadState, createProjectFiles } from "./project-files";
 import { projectFilesApi } from "./project-files-api";
 import type { CodingRun } from "./run-session";
@@ -117,6 +118,15 @@ export function CodingWorkspace({
   children: ReactNode;
 }) {
   const view = run?.childView ?? null;
+  const t = useT();
+  const availability = useSyncExternalStore(
+    run?.subscribe ?? (() => () => {}),
+    () => {
+      const state = run?.getSnapshot();
+      if (state?.connection === "disconnected") return "error";
+      return state?.connection === "connected" ? state.subagentAvailability : undefined;
+    },
+  );
   const childState = useSyncExternalStore(
     view?.subscribe ?? (() => () => {}),
     view?.getSnapshot ?? (() => null),
@@ -136,6 +146,15 @@ export function CodingWorkspace({
     [childState?.attempts],
   );
   const agentsRunning = liveAgents.length > 0;
+  const agentsHint = !view
+    ? t("settings.codingAgent.profile.noChat")
+    : childState?.attempts.length || availability === "available"
+      ? null
+      : availability === "off"
+        ? t("settings.codingAgent.profile.off")
+        : availability === "error"
+          ? t("settings.codingAgent.profile.unavailable")
+          : t("settings.codingAgent.profile.discovering");
   const [files] = useState(() =>
     project ? createProjectFiles(project, projectFilesApi) : null,
   );
@@ -340,6 +359,7 @@ export function CodingWorkspace({
     run,
     files,
     children: view,
+    agentsHint,
     agentsRunning,
     activityRunning: requestRunning || agentsRunning,
     git: workspace ? { workspace, changes, refreshKey, can, commit } : null,
@@ -352,6 +372,7 @@ export function CodingWorkspace({
     const target = tabTarget(tab);
     if (target.kind === "new" || target.kind === "browser") continue;
     if (target.kind === "changes" && !git) continue;
+    if (target.kind === "agents" && agentsHint) continue;
     const id = panelTabId(target);
     if (seen.has(id)) continue;
     seen.add(id);
