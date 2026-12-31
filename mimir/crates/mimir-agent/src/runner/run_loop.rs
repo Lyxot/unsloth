@@ -1357,7 +1357,7 @@ fn record_tool_batch_status(state: &mut StreamingRunState, first_new_tool_call: 
         .record_tool_batch(successful_status_update, successful_substantive_tool);
 }
 
-fn answer_text(message: &mimir_types::Message) -> String {
+pub(crate) fn answer_text(message: &mimir_types::Message) -> String {
     message
         .content_blocks()
         .into_iter()
