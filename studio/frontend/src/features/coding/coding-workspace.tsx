@@ -392,7 +392,7 @@ export function CodingWorkspace({
       <CodingPanelHost.Provider value={host}>
         <WorkspacePanelContext.Provider
           value={{
-            browserAccess: conversation && run && <CodingBrowserAccess chat={chat} run={run} />,
+            browserAccess: conversation && run && <CodingBrowserAccess chat={chat} run={run} web={shown?.kind === "browser"} />,
             launch: (tabId) => <CodingNewTab host={host} tabId={tabId} />,
             menu: (context) => <LauncherItems host={host} context={context} />,
             title: (key) => {
@@ -438,6 +438,7 @@ export function CodingWorkspace({
           <PanelShortcuts host={host} />
           <WorkspacePane
             open={Boolean(shown)}
+            web={shown?.kind === "browser"}
             testId={
               shown
                 ? (paneTestIds[shown.kind] ?? `coding-${shown.kind}-panel`)

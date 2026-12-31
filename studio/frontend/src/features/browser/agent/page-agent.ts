@@ -863,15 +863,18 @@ export function installPageAgent(): PageAgent {
     return page.scrollHeight > page.clientHeight + 1 ? page : (panel ?? page);
   };
 
+  let clippedScroll: { target: WeakRef<Element>; top: number; height: number; offset: number } | null = null;
+  let lastView: { target: WeakRef<Element>; top: number; height: number } | null = null;
   const position = (): string => {
     const page = scroller();
+    const panel = scrolled();
     const height = Math.max(page.scrollHeight, document.body?.scrollHeight ?? 0);
-    if (height <= window.innerHeight + 4) {
-      const panel = scrolled();
-      if (panel === page || panel.scrollHeight <= panel.clientHeight + 4) return "";
+    lastView = { target: new WeakRef(panel), top: panel.scrollTop, height: panel === page ? window.innerHeight : panel.clientHeight };
+    if (panel !== page) {
       const from = Math.round(panel.scrollTop);
       return `Showing ${from}-${from + panel.clientHeight}px of ${panel.scrollHeight}px of the panel; scroll for more.`;
     }
+    if (height <= window.innerHeight + 4) return "";
     const top = Math.round(page.scrollTop || window.scrollY);
     const bottom = Math.min(height, top + window.innerHeight);
     return `Showing ${top}-${bottom}px of ${height}px; scroll for more.`;
@@ -889,6 +892,12 @@ export function installPageAgent(): PageAgent {
   const snapshot = (fullPage: boolean, ref?: string): Record<string, unknown> => {
     named = new Map();
     const root = ref ? lookup(ref) : (document.body ?? document.documentElement);
+    // The activity bar can shrink the view again after a scroll clamped at the bottom.
+    const pending = clippedScroll;
+    clippedScroll = null;
+    const target = pending?.target.deref();
+    if (pending && target?.isConnected && !fullPage && !ref && target.scrollTop === pending.top && target.clientHeight < pending.height)
+      target.scrollTop = pending.offset;
     const limit = fullPage || ref ? PAGE_CHARS : VIEW_CHARS;
     const from = ref || fullPage ? undefined : resume?.deref();
     resume = null;
@@ -1856,6 +1865,7 @@ export function installPageAgent(): PageAgent {
     return { ok: false, error: `${ref} is not a dropdown or checkbox; click it, then click the option.` };
   };
   const scrollPage = (direction: string, ref: string | undefined, within: boolean): Record<string, unknown> => {
+    clippedScroll = null;
     const el = ref ? lookup(ref) : null;
     const panel = el && within && onScreen(el.getBoundingClientRect()) && !clipped(el, el.getBoundingClientRect()) ? panelAround(el) : null;
     if (el && !panel) {
@@ -1865,16 +1875,27 @@ export function installPageAgent(): PageAgent {
     const sign = direction === "up" ? -1 : 1;
     const target = panel ?? scrolled();
     const before = target.scrollTop;
-    let step = Math.max(200, target.clientHeight * 0.85);
+    // The activity bar may collapse between the snapshot and the next scroll.
+    const last = lastView?.target.deref() === target ? lastView : null;
+    const height = Math.min(target.clientHeight, window.innerHeight, last?.height ?? Infinity);
+    let step = Math.max(1, height * 0.85);
+    const start = last && target.clientHeight > height && before + target.clientHeight >= target.scrollHeight - 1
+      ? Math.max(before, last.top) : before;
     const next = leftOff?.deref();
     if (sign > 0 && next?.isConnected && !panel) {
       const top = next.getBoundingClientRect().top - (target === scroller() ? 0 : target.getBoundingClientRect().top);
       if (top > 40 && top < step) step = top - 8;
     }
     leftOff = null;
-    target.scrollBy(0, sign * step);
+    const offset = start + sign * step;
+    target.scrollTo(target.scrollLeft, offset);
     if (target.scrollTop === before && sign > 0 && next?.isConnected) {
       resume = new WeakRef(next);
+      return { ok: true };
+    }
+    if (height < target.clientHeight && offset > target.scrollTop + 1 &&
+      target.scrollTop + target.clientHeight >= target.scrollHeight - 1) {
+      clippedScroll = { target: new WeakRef(target), top: target.scrollTop, height: target.clientHeight, offset };
       return { ok: true };
     }
     if (target.scrollTop === before) return { ok: true, note: `Already at the ${direction === "up" ? "top" : "bottom"}.` };

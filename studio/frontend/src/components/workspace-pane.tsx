@@ -31,10 +31,12 @@ const BrowserPanel = lazy(() =>
 export function WorkspacePane({
   children,
   open,
+  web = false,
   testId,
 }: {
   children: ReactNode;
   open: boolean;
+  web?: boolean;
   testId: string;
 }) {
   const { isMobile } = useSidebar();
@@ -69,31 +71,37 @@ export function WorkspacePane({
     }
   }, [open]);
   const initialized = useRef(false);
+  const stackedWeb = isMobile && web;
+  const stackedDefault = useRef<number | null>(null);
   const restoreSize = useCallback(() => {
-    panel.current?.resize(
-      isMobile
-        ? stackedPanelDefaultSize(container.current?.clientHeight ?? 0)
-        : dockPanelSize(useBrowserPrefsStore.getState().dockWidth),
-    );
-  }, [isMobile]);
+    const size = isMobile
+      ? stackedPanelDefaultSize(container.current?.clientHeight ?? 0, stackedWeb)
+      : dockPanelSize(useBrowserPrefsStore.getState().dockWidth);
+    stackedDefault.current = isMobile ? Number.parseFloat(size) : null;
+    panel.current?.resize(size);
+  }, [isMobile, stackedWeb]);
   const resetSize = () => {
     if (!open || full) return;
     if (!isMobile) useBrowserPrefsStore.getState().setDockWidth(null);
     restoreSize();
   };
   useEffect(() => {
+    if (!open || full || !isMobile) stackedDefault.current = null;
     if (!open || full) return;
     // Wait for the group to register both panels and apply their constraints.
     // Its initial layout can otherwise replace the saved width with the minimum.
     const frame = requestAnimationFrame(() => {
-      restoreSize();
+      // Tab changes can adjust the initial split, but never a hand-sized pane.
+      const previous = stackedDefault.current;
+      if (previous === null || !panel.current || Math.abs(panel.current.getSize().asPercentage - previous) < 0.1)
+        restoreSize();
       initialized.current = true;
     });
     return () => {
       initialized.current = false;
       cancelAnimationFrame(frame);
     };
-  }, [open, full, restoreSize]);
+  }, [open, full, isMobile, restoreSize]);
   const applySize = () => {
     if (!initialized.current || !panel.current || !open || isMobile || full)
       return;

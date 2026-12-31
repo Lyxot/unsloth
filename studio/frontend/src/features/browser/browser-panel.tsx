@@ -3015,7 +3015,10 @@ export const BrowserPanel = memo(function BrowserPanel({
         <TabStrip tabs={tabs} activeTabId={activeTabId} active={active} besideChat={floatable} allowFullView={allowFullView} />
       )}
       {/* No container-type on the section: before Safari 18.5 it sinks the tab strip under the macOS drag strip. */}
-      <div className="browser-panel-body @container/browser relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--browser-surface)]">
+      <div className={cn(
+        "browser-panel-body @container/browser relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--browser-surface)]",
+        workspace?.browserAccess && "overflow-y-auto",
+      )}>
         {open ? (
           <div
             className={cn(
@@ -3052,6 +3055,7 @@ export const BrowserPanel = memo(function BrowserPanel({
           data-browser-new-tab={activeEntry?.kind === "newtab" || undefined}
           className={cn(
             "relative min-h-0 flex-1 overflow-hidden",
+            workspace?.browserAccess && !surfaceShown && !fileTab && "min-h-20",
             floatingFileControls ? "browser-file-page" : !floating && !surfaceShown && "border-t border-border/70",
             documentShown ? "bg-transparent" : "bg-background",
             deviceWidth && "bg-muted/60",

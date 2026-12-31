@@ -16,7 +16,7 @@ function connectionError(reason: unknown): string {
   return "Browser access ended. Turn it on again to reconnect.";
 }
 
-export function CodingBrowserAccess({ chat, run }: { chat: string; run: CodingRun }) {
+export function CodingBrowserAccess({ chat, run, web }: { chat: string; run: CodingRun; web: boolean }) {
   const id = useId();
   const link = useRef<AbortController | null>(null);
   const [status, setStatus] = useState<"off" | "connecting" | "ready">("off");
@@ -64,6 +64,7 @@ export function CodingBrowserAccess({ chat, run }: { chat: string; run: CodingRu
     }
   }
 
+  if (!web && status === "off") return null;
   return (
     <div className="flex shrink-0 items-center gap-2 border-t border-border/70 px-3 py-2 text-ui-12">
       <HugeiconsIcon icon={CursorInWindowIcon} className="size-4 shrink-0" aria-hidden />
