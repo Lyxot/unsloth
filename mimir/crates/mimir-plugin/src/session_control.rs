@@ -8,18 +8,18 @@ use async_trait::async_trait;
 use mimir_runtime::ServiceKey;
 
 pub use crate::carrier::bindings::mimir::sessions::session_control::{
-    AcceptedAnswer, Answer, ApprovalDetails, ChildAttemptRef, ChildControl, ChildEnd, ChildHeader,
-    ChildInfo, ChildOutcome, CommandResult, Compaction, CompactionBasis, CompactionMeasurement,
-    CompactionTrigger, Completion, Configuration, ConfigurationChange, ContextRevision,
-    ContextSelection, ContextSnapshot, ControlSource, Delivery, DisplayEntry, DisplayItem,
-    EntryAnchor, EntryHeader, EntryPage, EntrySelection, ExecutionPreparation,
-    ExecutionPreparationPhase, FilePage, FollowUpKind, GoalAction, GoalAdmission, GoalCause,
-    GoalChange, GoalControls, GoalCriterion, GoalEvent, GoalEventKind, GoalGuidance, GoalInfo,
-    GoalPhase, GoalTerms, Input, JournalCut, JournalRef, McpRemote, McpServer, McpStdio,
-    McpTransport, Mode, ModelChoice, Notice, PageEntry, PendingFollowUp, PendingUserRequest,
-    PlanArtifact, PlanDecision, PlanLifecycle, PlanStatus, PluginSnapshot, ProjectFile,
-    ProviderChoice, Question, QuestionOption, Quiescence, ReasoningControl, RequestInfo,
-    RequestStatus, Retirement, SessionAgent, SessionError, SessionInfo, SessionPage,
+    AcceptedAnswer, Answer, ApprovalDetails, BranchAction, BranchResult, ChildAttemptRef,
+    ChildControl, ChildEnd, ChildHeader, ChildInfo, ChildOutcome, CommandResult, Compaction,
+    CompactionBasis, CompactionMeasurement, CompactionTrigger, Completion, Configuration,
+    ConfigurationChange, ContextRevision, ContextSelection, ContextSnapshot, ControlSource,
+    Delivery, DisplayEntry, DisplayItem, EntryAnchor, EntryHeader, EntryPage, EntrySelection,
+    ExecutionPreparation, ExecutionPreparationPhase, FilePage, FollowUpKind, GoalAction,
+    GoalAdmission, GoalCause, GoalChange, GoalControls, GoalCriterion, GoalEvent, GoalEventKind,
+    GoalGuidance, GoalInfo, GoalPhase, GoalTerms, Input, JournalCut, JournalRef, McpRemote,
+    McpServer, McpStdio, McpTransport, Mode, ModelChoice, Notice, PageEntry, PendingFollowUp,
+    PendingUserRequest, PlanArtifact, PlanDecision, PlanLifecycle, PlanStatus, PluginSnapshot,
+    ProjectFile, ProviderChoice, Question, QuestionOption, Quiescence, ReasoningControl,
+    RequestInfo, RequestStatus, Retirement, SessionAgent, SessionError, SessionInfo, SessionPage,
     SkillDescription, SnapshotEmphasis, SnapshotSpan, SnapshotTone, SubagentCompletion,
     SubagentDescription, SummaryDefault, SummaryTarget, TerminalInfo, TerminalStatus,
     TerminationReason, TodoItem, TodoList, TodoStatus, UserRequest, ViewActivity, ViewActivityItem,
@@ -90,6 +90,12 @@ pub trait PluginSession: Send + Sync {
         user_request_id: &str,
     ) -> Result<Option<ApprovalDetails>, SessionError>;
     async fn read_entries(&self, selection: EntrySelection) -> Result<EntryPage, SessionError>;
+    async fn branch(
+        &self,
+        action: BranchAction,
+        leaf: String,
+        entry_id: String,
+    ) -> Result<BranchResult, SessionError>;
     async fn public_entry(
         &self,
         cut: JournalCut,

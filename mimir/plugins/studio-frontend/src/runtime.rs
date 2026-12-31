@@ -770,6 +770,9 @@ impl Runtime {
             Command::Configure {
                 conversation_id, ..
             }
+            | Command::Branch {
+                conversation_id, ..
+            }
             | Command::DecidePlan {
                 conversation_id, ..
             }
@@ -809,6 +812,17 @@ impl Runtime {
                     None
                 };
                 Ok(match command {
+                    Command::Branch { action, leaf, entry_id, .. } => {
+                        let _route = route.as_ref().unwrap().lock().await;
+                        let result = session.unwrap().branch(context, action, leaf, entry_id).await
+                            .map_err(|error| match error {
+                                api::SessionError::Invalid(message) if message == "unsupported branch point" => Error::new("invalid", "This point has an overlapping request or a changed plan. Choose a different turn."),
+                                api::SessionError::Invalid(_) => Error::new("invalid", "Choose a saved message from the current conversation."),
+                                api::SessionError::NotFound(_) => Error::new("conflict", "The conversation changed. Refresh before trying again."),
+                                error => native_error(error),
+                            })?;
+                        json!({"conversation_id":result.session_id,"editor_text":result.editor_text})
+                    }
                     Command::ChangeGoal {
                         conversation_id,
                         revision,
@@ -1012,6 +1026,7 @@ impl Runtime {
                 admit(MAX_PENDING_COMMANDS + 16).and_then(|()| self.retain(context, id, command))
             }
             command @ (Command::Configure { .. }
+            | Command::Branch { .. }
             | Command::Models(_)
             | Command::RefreshModels(_)
             | Command::Project(_)
@@ -1611,6 +1626,7 @@ impl Runtime {
             | Command::Files { .. }
             | Command::Close(_)
             | Command::Configure { .. }
+            | Command::Branch { .. }
             | Command::ChangeGoal { .. }
             | Command::DecidePlan { .. }
             | Command::Models(_)

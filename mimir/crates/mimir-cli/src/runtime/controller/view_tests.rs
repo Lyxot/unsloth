@@ -2159,6 +2159,141 @@ async fn branched_controller(
     (runtime, controller, leaf_a, leaf_b)
 }
 
+#[tokio::test]
+async fn saved_message_fork_restricts_permissions_and_preserves_the_source() {
+    use super::super::branch::apply;
+    use mimir_memory::PromptCommandStatus::Completed;
+    let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let (runtime, controller) = plain_controller(&temp);
+    let settings = r#"{"terminal":"ask","edits":"ask","edit_grant":null}"#;
+    saved_cut(&controller, "first").await;
+    let done = mimir_agent::RunInput::new("first").prompt_command("request", Completed);
+    let turn = controller
+        .memory
+        .append_entries(
+            ROOT,
+            SessionAppendParent::Active,
+            &[
+                SessionAppendItem::Message(mimir_types::Message::assistant("first reply")),
+                SessionAppendItem::PromptCommand(done),
+            ],
+        )
+        .await
+        .unwrap()
+        .entry_ids;
+    let leaf = saved_cut(&controller, "next").await;
+    let fork = apply(
+        controller.clone(),
+        api::BranchAction::Fork,
+        leaf.clone(),
+        turn[0].clone(),
+    )
+    .await
+    .unwrap();
+    assert_ne!(fork.session_id, ROOT);
+    assert_eq!(fork.editor_text, None);
+    assert_eq!(
+        controller
+            .memory
+            .active_leaf_target(&fork.session_id)
+            .await
+            .unwrap(),
+        SessionLeafTarget::entry(&turn[1])
+    );
+    assert_eq!(
+        controller.memory.active_leaf_target(ROOT).await.unwrap(),
+        SessionLeafTarget::entry(leaf)
+    );
+    let state =
+        mimir_plugin::PluginStateService::new(temp.path().join("agent/plugin-state"), temp.path());
+    let key = format!("permissions/{}", fork.session_id);
+    let entry = state
+        .get(
+            "studio.sandbox-terminal",
+            mimir_plugin::StateScope::Global,
+            key.as_bytes(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(entry.value, settings.as_bytes());
+    controller.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn saved_message_rewind_uses_only_the_current_idle_path() {
+    use super::super::branch::apply;
+    use api::BranchAction::Rewind;
+    let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let (runtime, controller, _, other) = branched_controller(&temp).await;
+    let first = controller
+        .memory
+        .append_entries(
+            ROOT,
+            SessionAppendParent::Target(SessionLeafTarget::Root),
+            &[SessionAppendItem::Message(mimir_types::Message::assistant(
+                "earlier",
+            ))],
+        )
+        .await
+        .unwrap()
+        .entry_ids
+        .remove(0);
+    let selected = saved_cut(&controller, "edit me").await;
+    let leaf = saved_cut(&controller, "later").await;
+    let rewind = |cut: &str, id: &str| apply(controller.clone(), Rewind, cut.into(), id.into());
+    let lease = controller.acquire_prompt().unwrap();
+    assert!(matches!(
+        rewind(&leaf, &selected).await,
+        Err(api::SessionError::Busy(_))
+    ));
+    drop(lease);
+    assert!(matches!(
+        rewind(&first, &selected).await,
+        Err(api::SessionError::NotFound(_))
+    ));
+    assert!(matches!(
+        rewind(&leaf, &other).await,
+        Err(api::SessionError::NotFound(_))
+    ));
+    let result = rewind(&leaf, &selected).await.unwrap();
+    assert_eq!(result.session_id, ROOT);
+    assert_eq!(result.editor_text.as_deref(), Some("edit me"));
+    assert_eq!(
+        controller.memory.active_leaf_target(ROOT).await.unwrap(),
+        SessionLeafTarget::entry(first)
+    );
+    assert!(matches!(
+        rewind(&leaf, &selected).await,
+        Err(api::SessionError::NotFound(_))
+    ));
+    let queued = mimir_agent::RunInput::new("queued")
+        .prompt_command("request", mimir_memory::PromptCommandStatus::Queued);
+    controller
+        .memory
+        .append_entries(
+            ROOT,
+            SessionAppendParent::Active,
+            &[
+                SessionAppendItem::PromptCommand(queued),
+                SessionAppendItem::Message(mimir_types::Message::assistant("prior answer")),
+            ],
+        )
+        .await
+        .unwrap();
+    let cut = saved_cut(&controller, "queued").await;
+    assert!(matches!(
+        rewind(&cut, &cut).await,
+        Err(api::SessionError::Invalid(_))
+    ));
+    assert_eq!(
+        controller.memory.active_leaf_target(ROOT).await.unwrap(),
+        SessionLeafTarget::entry(cut)
+    );
+    controller.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
 async fn plan_at(
     access: &super::super::plugin::SessionAccess,
     cut: &api::JournalCut,

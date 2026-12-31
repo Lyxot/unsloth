@@ -119,6 +119,7 @@ pub fn state(state: &api::ViewState) -> Value {
         "info": state.info,
         "configuration": state.configuration,
         "selection_unavailable": state.selection_unavailable,
+        "history_actions": true,
         "running_configuration": state.running_configuration,
         "execution_preparation": state.execution_preparation.as_ref().map(|preparation| json!({
             "request_id": preparation.request_id,
