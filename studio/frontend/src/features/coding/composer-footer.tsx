@@ -142,7 +142,18 @@ export function CommandFeedback({
       role={state.commandError ? "alert" : undefined}
     >
       {state.commandError ? (
-        <p className="break-words">{state.commandError}</p>
+        <p className="break-words">
+          {state.commandError}
+          {!state.commands && state.connection === "connected" && (
+            <button
+              type="button"
+              className="ml-2 font-medium underline"
+              onClick={() => void run.discoverCommands()}
+            >
+              Reload commands
+            </button>
+          )}
+        </p>
       ) : (
         <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-12 leading-ui-18">
           {display?.text}

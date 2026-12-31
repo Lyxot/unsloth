@@ -18,6 +18,7 @@ import type {
 } from "../src/features/coding/run-session.ts";
 import type { NativeGoal, NativeState } from "../src/features/coding/run-types.ts";
 import * as format from "../src/features/coding/format.ts";
+import * as runSession from "../src/features/coding/run-session.ts";
 import * as goalModule from "../src/features/coding/goal.ts";
 import * as subagent from "../src/features/coding/subagent.ts";
 import type * as BackgroundModule from "../src/features/coding/status-background.tsx";
@@ -111,6 +112,7 @@ const { StatusCardView } = loadWithStubs<typeof StatusCardModule>(
         React.createElement("i", { "data-icon": kind }),
     },
     "./workspace-model": workspaceModel,
+    "./run-session": runSession,
   },
 );
 
@@ -370,7 +372,7 @@ test("the running card's footer shows output speed, else the turn's time so far"
   assert.doesNotMatch(unknown, /tok\/s|\d+s</);
 });
 
-test("Compact shows only above 85% and only when the native command can run now", () => {
+test("Compact shows at high usage and only when the native command can run now", () => {
   const high = (
     overrides: Partial<CodingRunState>,
     native: Partial<NativeState> = {},
@@ -379,6 +381,15 @@ test("Compact shows only above 85% and only when the native command can run now"
     high({ commands: [compress] }),
     /Context .*90%.*900 \/ 1k.*Compact/,
   );
+  for (const phase of ["blocked", "paused"] as const) {
+    const goal = {
+      id: "g", revision: 2, objective: "Resume work", done_when: [], phase,
+      cause: phase === "paused" ? "round_limit" : "blocked", reason: "Needs input",
+      review_gap: null, rounds: 1, max_rounds: 1, started_at: "2026-12-01T10:00:00Z",
+      completion: null, alternative: null, accepted_alternatives: [],
+    };
+    assert.match(high({ commands: [compress] }, { goal }), /Waiting on you[^]*Compact/);
+  }
   assert.doesNotMatch(high({ commands: [] }), /Compact/);
   assert.doesNotMatch(
     high({ commands: [compress] }, running),
@@ -393,6 +404,32 @@ test("Compact shows only above 85% and only when the native command can run now"
     render(runState({ commands: [compress] }, usage(500))),
     /Compact/,
   );
+});
+
+test("Compact offers recovery for the latest overflow even without token or Git data", () => {
+  const completion = { request_id: "a", stop_reason: "context_overflow", error: "Too long" };
+  const state = runState({ commands: [compress], completion }, {
+    requests: [{ id: "a", status: "failed", submission_key: null }],
+  });
+  for (const pinned of [true, false]) {
+    assert.match(render(state, { pinned, git: false }), />Compact</);
+    assert.doesNotMatch(render({ ...state, completion: { ...completion, request_id: "old" } }, { pinned, git: false }), />Compact</);
+    assert.doesNotMatch(render({ ...state, completion: { ...completion, stop_reason: "error" } }, { pinned, git: false }), />Compact</);
+  }
+  assert.match(render({ ...state, native: { ...state.native!, ...usage(500) } }), /50%.*Compact/);
+});
+
+test("Compact waits for admission, queued work and native confirmation", () => {
+  const ready = runState({ commands: [compress] }, usage(900));
+  const pending = { outcome: "submitted" as const, conversation_id: "a", operation_id: "o", request_id: "b" };
+  for (const state of [
+    { ...ready, storageError: "offline" },
+    { ...ready, configuring: true },
+    { ...ready, commandOutcome: pending },
+    runState({ commands: [compress] }, { ...usage(900), action_disabled_reason: "busy" }),
+    runState({ commands: [compress] }, { ...usage(900), requests: [{ id: "b", submission_key: null, status: "queued" }] }),
+  ]) assert.doesNotMatch(render(state), />Compact</);
+  assert.match(render({ ...ready, commandOutcome: pending, completion: { request_id: "b", stop_reason: "end_turn", error: null } }), />Compact</);
 });
 
 test("a finished turn keeps context use, with Compact when it runs high", () => {

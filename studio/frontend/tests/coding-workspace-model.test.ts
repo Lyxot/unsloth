@@ -642,6 +642,16 @@ test("a subagent reads as read-only only when the harness says it cannot change 
   );
 });
 
+test("confirmed usage with a signed estimate or a stale reading stays approximate", () => {
+  for (const [tail, stale] of [[-20, false], [10, false], [0, true], [0, false]] as const) {
+    const usage = toContextUsage({
+      stale, context_window: 1000,
+      prompt_tokens: { used_prompt_tokens: 700, provider_confirmed: true, estimated_tail_tokens: tail, confirmed_prompt_tokens: 700 - tail },
+    });
+    assert.equal(usage?.estimated, stale || tail !== 0);
+  }
+});
+
 test("unknown usage and line counts stay unknown, never zero", () => {
   assert.equal(toContextUsage(null), null);
   assert.equal(
