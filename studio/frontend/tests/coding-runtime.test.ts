@@ -11,6 +11,7 @@ import {
   latestWindow,
 } from "../src/features/coding/transcript-model.ts";
 import { codingRunAdapter } from "../src/features/coding/run-runtime.ts";
+import { createInputDraft } from "../src/features/coding/input.ts";
 import {
   type CodingRunState,
   createCodingRun,
@@ -352,7 +353,7 @@ test("installed composer.send retains a recoverable unsent draft when submission
   const { CodingUnsentDraft } = loadWithStubs<{
     CodingUnsentDraft: (props: Record<string, unknown>) => StubElement;
   }>(new URL("../src/features/coding/unsent-draft.tsx", import.meta.url), {
-    react: { useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot() },
+    react: { useState: () => [null], useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot() },
     "react/jsx-runtime": stubJsxRuntime(),
   });
   const recovery = CodingUnsentDraft({
@@ -373,4 +374,40 @@ test("installed composer.send retains a recoverable unsent draft when submission
     "disabled composer must not prevent selecting/copying the unsent draft",
   );
   assert.equal(textarea.props["data-testid"], "coding-unsent-draft");
+});
+
+test("unsent messages open newest first and older drafts can be restored independently", () => {
+  let selected: unknown;
+  const { CodingUnsentDraft } = loadWithStubs<typeof import("../src/features/coding/unsent-draft.tsx")>(
+    new URL("../src/features/coding/unsent-draft.tsx", import.meta.url), {
+      react: {
+        useState: () => [selected, (next: unknown) => { selected = next; }],
+        useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot(),
+      },
+      "react/jsx-runtime": stubJsxRuntime(),
+    });
+  const draft = createInputDraft();
+  function view() {
+    const render = () => CodingUnsentDraft({ draft, canEdit: true, onRestore() {} }) as unknown as StubElement;
+    const before = selected;
+    let result = render();
+    if (selected !== before) result = render();
+    const [message, , pages, restore] = result.props.children as StubElement[];
+    const [older, , newer] = pages ? pages.props.children as StubElement[] : [];
+    return { text: message.props.value, older, newer, restore };
+  }
+  for (const text of ["one", "two", "three"]) draft.retainUnsent({ text });
+  assert.equal(view().text, "three");
+  (view().older.props.onClick as () => void)();
+  assert.equal(view().text, "two");
+  (view().newer.props.onClick as () => void)();
+  assert.equal(view().text, "three");
+  (view().older.props.onClick as () => void)();
+  draft.retainUnsent({ text: "four" });
+  assert.equal(view().text, "four");
+  (view().older.props.onClick as () => void)();
+  (view().restore.props.onClick as () => void)();
+  assert.equal(draft.getSnapshot().text, "three");
+  assert.deepEqual(draft.getSnapshot().unsent?.map((entry) => entry.text), ["one", "two", "four"]);
+  assert.equal(view().restore.props.disabled, true);
 });
