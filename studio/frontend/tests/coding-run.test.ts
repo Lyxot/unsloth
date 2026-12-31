@@ -197,6 +197,37 @@ function harness(
   };
 }
 
+test("history actions require the current idle root and never send a prompt", async () => {
+  const h = harness();
+  const calls: unknown[] = [];
+  h.api.branch = async (id, action, entry, leaf) => {
+    calls.push([id, action, entry, leaf]);
+    return { conversation_id: action === "fork" ? "copy" : id, editor_text: "revise" };
+  };
+  await h.start();
+  assert.equal(h.run.branchPoint(), null);
+  await h.event({ type: "state", state: { ...native(), history_actions: true } });
+  h.run.retainUnsent({ text: "keep this" }, "refused");
+  assert.equal(h.run.branchPoint(), null);
+  h.run.clearRejectedSubmission();
+  assert.equal(h.run.branchPoint(), "cut1");
+  await assert.rejects(h.run.branch("rewind", "later", "old"), /changed/);
+  const fork = h.run.branch("fork", "first", "cut1");
+  await assert.rejects(h.run.branch("rewind", "later", "cut1"), /changed/);
+  assert.equal((await fork).conversation_id, "copy");
+  assert.equal((await h.run.branch("rewind", "later", "cut1")).editor_text, "revise");
+  await h.event({ type: "state", state: { ...native("busy"), history_actions: true, requests: [] } });
+  assert.equal(h.run.branchPoint(), null);
+  await h.event({ type: "state", state: { ...native("busy"), history_actions: true, active_request: null } });
+  await assert.rejects(h.run.branch("fork", "first", "cut1"), /changed/);
+  assert.deepEqual(calls, [
+    ["conversation", "fork", "first", "cut1"],
+    ["conversation", "rewind", "later", "cut1"],
+  ]);
+  assert.deepEqual(h.submissions, []);
+  h.run.detach();
+});
+
 test("disabling the selected Studio connection preserves an unsent prompt in an open session", async () => {
   let disabled = [{ id: "example" }];
   const h = harness(undefined, undefined, () => disabled);

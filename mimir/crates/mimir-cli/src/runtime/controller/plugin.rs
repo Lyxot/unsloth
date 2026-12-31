@@ -540,6 +540,24 @@ impl PluginSession for SessionAccess {
         self.controller()?.view_state().await
     }
 
+    async fn branch(
+        &self,
+        action: api::BranchAction,
+        leaf: String,
+        entry_id: String,
+    ) -> Result<api::BranchResult, SessionError> {
+        if !matches!(self, Self::Owned(_)) {
+            return Err(SessionError::Invalid(
+                "branching needs an owning attachment".into(),
+            ));
+        }
+        let controller = self.controller()?;
+        // A disconnected guest must not interrupt a durable fork or its cleanup.
+        tokio::spawn(super::branch::apply(controller, action, leaf, entry_id))
+            .await
+            .map_err(|_| SessionError::Failed("branch operation failed".into()))?
+    }
+
     async fn read_entries(
         &self,
         selection: api::EntrySelection,

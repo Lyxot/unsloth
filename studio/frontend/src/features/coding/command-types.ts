@@ -97,6 +97,11 @@ export const LOCAL_COMMANDS: readonly CodingCommand[] = [
   },
 ];
 
+const HISTORY_COMMANDS: readonly CodingCommand[] = [
+  { name: "fork", aliases: [], description: "Start a new chat from the latest reply", argument: null, availability: "idle-only" },
+  { name: "rewind", aliases: [], description: "Choose an earlier prompt to edit", argument: null, availability: "idle-only" },
+];
+
 /** What a new chat can begin with before it exists: picking one on the landing
  * starts the chat with it. The registry is per chat, so these are Studio's words. */
 export const START_COMMANDS: readonly CodingCommand[] = [
@@ -121,6 +126,7 @@ export const START_COMMANDS: readonly CodingCommand[] = [
 export function offeredCommands(
   native: readonly CodingCommand[] | null,
   mode: string | undefined,
+  history = false,
 ): CodingCommand[] {
   const known = (name: string) =>
     native?.some(
@@ -128,6 +134,7 @@ export function offeredCommands(
     );
   return [
     ...(native ?? []),
+    ...(history ? HISTORY_COMMANDS.filter((item) => !known(item.name)) : []),
     ...(mode === "plan"
       ? LOCAL_COMMANDS.filter((local) => !known(local.name))
       : []),

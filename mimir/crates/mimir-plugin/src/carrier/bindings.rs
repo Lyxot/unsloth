@@ -14,6 +14,7 @@ wasmtime::component::bindgen!({
         "mimir:sessions/session-control.[method]session.open-view": store,
         "mimir:sessions/session-control.[method]session.state": store,
         "mimir:sessions/session-control.[method]session.read-entries": store,
+        "mimir:sessions/session-control.[method]session.branch": store,
         "mimir:sessions/session-control.[method]session.public-entry": store,
         "mimir:sessions/session-control.[method]session.children": store,
         "mimir:sessions/session-control.[method]session.close": store,

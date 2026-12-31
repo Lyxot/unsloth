@@ -618,13 +618,20 @@ impl App {
         let plan_store = self.plan_store.clone();
         let sender = self.events.sender();
         tokio::spawn(async move {
-            let result = create_tree_fork(
-                &memory,
-                &plan_store,
-                &source_session_id,
-                &selection,
-                &cancellation,
-            )
+            let result = async {
+                let resolved = memory
+                    .resolve_session_selection(&source_session_id, &selection.selected_entry_id)
+                    .await?;
+                create_tree_fork(
+                    &memory,
+                    &plan_store,
+                    &source_session_id,
+                    resolved,
+                    mimir_memory::new_session_id(),
+                    &cancellation,
+                )
+                .await
+            }
             .await
             .map_err(|error| error.to_string());
             let _ = sender.send(crate::app::events::Event::App(AppEvent::TreeForkFinished {
@@ -777,18 +784,15 @@ impl App {
     }
 }
 
-async fn create_tree_fork(
+pub(crate) async fn create_tree_fork(
     memory: &mimir_memory::JsonlSessionStore,
     plan_store: &crate::plan::PlanStore,
     source_session_id: &str,
-    selection: &TreeActionTarget,
+    resolved: mimir_memory::SessionSelection,
+    target_session_id: String,
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> color_eyre::Result<TreeForkResult> {
     color_eyre::eyre::ensure!(!cancellation.is_cancelled(), "Tree fork cancelled");
-    let target_session_id = mimir_memory::new_session_id();
-    let resolved = memory
-        .resolve_session_selection(source_session_id, &selection.selected_entry_id)
-        .await?;
     let target_leaf = resolved.target_leaf.clone();
     let source_projection = memory
         .project_session(source_session_id, target_leaf.clone())
@@ -810,18 +814,18 @@ async fn create_tree_fork(
     memory
         .fork(
             source_session_id,
-            &selection.selected_entry_id,
+            &resolved.selected_entry_id,
             &target_session_id,
             target_leaf,
         )
         .await?;
     let mut copied_plan_path = None;
     let operation = async {
-        if let Some((mut lifecycle, source_document)) = source_plan {
+        if let Some((lifecycle, source_document)) = source_plan {
             let forked_document =
                 plan_store.copy_for_session(&target_session_id, &source_document)?;
             copied_plan_path = Some(forked_document.path.clone());
-            lifecycle.artifact = forked_document.identity();
+            let lifecycle = forked_document.lifecycle(lifecycle.status);
             memory
                 .append_entries(
                     &target_session_id,

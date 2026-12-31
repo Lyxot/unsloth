@@ -166,7 +166,7 @@ export function createCodingSession(
 
   // Keep the draft itself, so pending image reads finish in their own chat.
   // Never copy image bytes into the catalog, browser storage or a new chat.
-  const drafts = new Map<string, CodingInputDraft>();
+  let drafts = new Map<string, CodingInputDraft>();
   const landingKey = (cwd: string | null) => `new:${cwd ?? ""}`;
   const hasInput = () => {
     const { text, images, reading } = state.draft.getSnapshot();
@@ -360,6 +360,7 @@ export function createCodingSession(
       terminalMode = "auto",
       askBeforeEdits = false,
       firstMessage,
+      revisionText,
       target,
       missingIsNew = false,
       title,
@@ -368,6 +369,7 @@ export function createCodingSession(
       terminalMode?: PermissionMode;
       askBeforeEdits?: boolean;
       firstMessage?: string;
+      revisionText?: string;
       target?: CodingConfigurationChange | null;
       /** A missing chat leaves a blank landing instead of an error. */
       missingIsNew?: boolean;
@@ -442,7 +444,9 @@ export function createCodingSession(
         reopened: kind === "open",
         draft,
         autoSendTarget: target,
-        autoSend: kind === "create" && !goal && !permissionError && Boolean(draft.getSnapshot().text.trim()),
+        autoSend: kind === "create"
+          ? !goal && !permissionError && Boolean(draft.getSnapshot().text.trim())
+          : Boolean(revisionText && draft.getSnapshot().text === revisionText),
         carriedGoal: goal && { values: goal, start: !permissionError },
         terminalMode: "auto",
         askBeforeEdits: false,
@@ -592,8 +596,22 @@ export function createCodingSession(
       };
     },
     refreshConversations,
+    branchPromptSaver() {
+      const account = drafts;
+      return (id: string, text: string) => {
+        if (account !== drafts) return false;
+        const key = `chat:${id}`;
+        const active = state.active?.id === id;
+        const draft = active ? state.draft : drafts.get(key) ?? createInputDraft();
+        const current = draft.getSnapshot();
+        if (current.text || current.images.length || current.reading.length) return false;
+        draft.appendText(text);
+        if (!active) drafts.set(key, draft);
+        return true;
+      };
+    },
     clearAccount() {
-      drafts.clear();
+      drafts = new Map();
       current?.abort.abort();
       current = null;
       navigation++;
@@ -616,6 +634,8 @@ export function createCodingSession(
       startHandoff(source, target, { kind: "brief", context }),
     implementPlanWithModel: (source: CodingRunState, plan: NativePlan, target: HandoffTarget) =>
       startHandoff(source, target, { kind: "plan", plan }),
+    reopenEdit: (id: string, revisionText: string, target: { provider: string; model: string }) =>
+      open((signal) => api.openConversation(id, signal), "open", id, { revisionText, target }),
     /** `linked`: the address named it, so a chat that no longer exists leaves a blank landing, with no error. */
     openConversation: (id: string, { linked = false } = {}) =>
       open((signal) => api.openConversation(id, signal), "open", id, {

@@ -97,6 +97,12 @@ pub enum Command {
     },
     Open(String, api::SummaryDefault),
     State(String),
+    Branch {
+        conversation_id: String,
+        action: api::BranchAction,
+        leaf: String,
+        entry_id: String,
+    },
     DecidePlan {
         expected_route: Option<ExpectedRoute>,
         conversation_id: String,
@@ -273,6 +279,31 @@ struct List {
 struct Conversation {
     conversation_id: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Branch {
+    conversation_id: String,
+    leaf: String,
+    entry_id: String,
+}
+
+fn branch(params: Value, action: api::BranchAction) -> Result<Command, Error> {
+    let Branch {
+        conversation_id,
+        leaf,
+        entry_id,
+    } = decode(params)?;
+    for name in [&conversation_id, &leaf, &entry_id] {
+        bounded(name, MAX_ID)?;
+    }
+    Ok(Command::Branch {
+        conversation_id,
+        action,
+        leaf,
+        entry_id,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DecidePlan {
@@ -939,6 +970,8 @@ const METHODS: &[(&str, Parse)] = &[
         ))
     }),
     ("state", |p| conversation(p).map(Command::State)),
+    ("fork", |p| branch(p, api::BranchAction::Fork)),
+    ("rewind", |p| branch(p, api::BranchAction::Rewind)),
     ("overlap", |p| conversation(p).map(Command::Overlap)),
     ("skills", |p| conversation(p).map(Command::Skills)),
     ("subagents", |p| conversation(p).map(Command::Subagents)),
@@ -1571,6 +1604,7 @@ mod tests {
             | Command::Shutdown
             | Command::MaintenanceStatus
             | Command::DecidePlan { .. }
+            | Command::Branch { .. }
             | Command::ChangeGoal { .. }
             | Command::Commands(_)
             | Command::Invoke { .. }

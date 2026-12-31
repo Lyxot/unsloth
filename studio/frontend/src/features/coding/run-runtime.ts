@@ -29,6 +29,10 @@ export async function submitCodingDraft(
   if (command) draft?.syncText("");
   else draft?.clear();
   try {
+    if (command && (command.name === "rewind" || command.name === "fork") && !command.tail) {
+      run.requestHistory(command.name);
+      return;
+    }
     if (command && LOCAL_COMMANDS.some((local) => local.name === command.name)) {
       if (!run.getSnapshot().commands && !(await run.discoverCommands())) {
         throw new Error("Could not confirm the available commands.");

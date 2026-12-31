@@ -373,7 +373,7 @@ export function CodingComposer({
   // A new chat has no registry yet; it offers what it can start with.
   const commands = landing
     ? [...START_COMMANDS]
-    : offeredCommands(state?.commands ?? null, mode);
+    : offeredCommands(state?.commands ?? null, mode, Boolean(run?.branchPoint()));
   // Only the result for the current query may be selected.
   const fileCatalog = {
     ...catalog,
@@ -463,6 +463,13 @@ export function CodingComposer({
     const live = node ? commandQuery(text, node.selectionStart) : null;
     const start = live?.start ?? menu?.start ?? 0;
     const end = live?.end ?? menu?.end ?? text.length;
+    if (run && (option.name === "rewind" || option.name === "fork") && !text.slice(end).trim() && !text.slice(0, start).trim()) {
+      close();
+      draft.syncText("");
+      commitText("", 0);
+      run.requestHistory(option.name);
+      return;
+    }
     if (option.name === "goal" && (run || (landing && onStartGoal))) {
       // A goal is written in its own draft, not as command text.
       const rest = `${text.slice(0, start)}${text.slice(end).replace(/^\s+/, "")}`;

@@ -519,6 +519,13 @@ class HistorySelection(BaseModel):
     max_bytes: int = Field(default = 262144, ge = 1024, le = 262144)
 
 
+class BranchSelection(BaseModel):
+    model_config = ConfigDict(extra = "forbid")
+    action: Literal["fork", "rewind"]
+    entry_id: str = Field(min_length = 1, max_length = 128)
+    leaf: str = Field(min_length = 1, max_length = 128)
+
+
 class PublicEntrySelection(BaseModel):
     model_config = ConfigDict(extra = "forbid")
     cut: JournalCut
@@ -1541,6 +1548,18 @@ async def open_conversation(conversation_id: str, request: Request):
         params["summary_model"] = target
     state = await _command(request, "open", params)
     return _conversation_info(state["info"])
+
+
+@_interactive.post("/conversations/{conversation_id}/branch")
+async def branch_conversation(
+    conversation_id: str, body: BranchSelection, request: Request, generation: Generation
+):
+    return await _command(
+        request,
+        body.action,
+        {"conversation_id": conversation_id, "entry_id": body.entry_id, "leaf": body.leaf},
+        generation = generation,
+    )
 
 
 @_interactive.post("/conversations/{conversation_id}/configuration")

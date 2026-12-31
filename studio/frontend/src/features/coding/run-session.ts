@@ -1398,6 +1398,31 @@ export function createCodingRun(
     !state.uncertainSubmission &&
     !state.planControl &&
     !state.commandBusy;
+  type HistoryCommand = "fork" | "rewind";
+  let historyHandler: ((action: HistoryCommand) => void) | undefined;
+  function branchPoint() {
+    return api.branch && cut?.journal === "root" && readyForCommand() &&
+      !state.disconnected && !state.uncertainCommand && !state.storageError &&
+      !state.overlapWarning && !state.goalDraft && !state.rejectedSubmission &&
+      (!historyWindow || historyWindow.cut.leaf === cut.leaf) &&
+      state.native?.history_actions && !state.native.active_request && !state.native.user_requests.length &&
+      !state.native.requests.some((r) => r.status === "queued" || r.status === "running")
+      ? cut.leaf
+      : null;
+  }
+  async function branch(action: "fork" | "rewind", entryId: string, leaf: string) {
+    if (!api.branch || !leaf || leaf !== branchPoint())
+      throw new Error("The conversation changed. Check the latest messages and try again.");
+    update({ commandBusy: true });
+    try {
+      const result = await api.branch(id, action, entryId, leaf);
+      if (!result.conversation_id || (result.conversation_id === id) !== (action === "rewind"))
+        throw new Error("Check the conversation list before trying again.");
+      return result;
+    } finally {
+      update({ commandBusy: false });
+    }
+  }
   let commandDiscovery: Promise<boolean> | null = null;
   function discoverCommands() {
     if (!api.commands || state.connection !== "connected") return Promise.resolve(false);
@@ -1664,6 +1689,16 @@ export function createCodingRun(
     }
   }
   return {
+    branchPoint,
+    branch,
+    onHistoryCommand(handler: (action: HistoryCommand) => void) {
+      historyHandler = handler;
+      return () => { if (historyHandler === handler) historyHandler = undefined; };
+    },
+    requestHistory(action: HistoryCommand) {
+      if (historyHandler) historyHandler(action);
+      else update({ error: "Wait for the conversation to open before changing history." });
+    },
     discoverCommands,
     refreshTerminalPermissions: terminal.refresh,
     setPermissionNotice: (permissionNotice: string | null) => update({ permissionNotice }),

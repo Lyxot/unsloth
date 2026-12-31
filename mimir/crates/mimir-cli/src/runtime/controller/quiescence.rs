@@ -141,6 +141,17 @@ impl SessionController {
         Some(action(&mut lifecycle, &mut composition, &children))
     }
 
+    pub(super) fn acquire_navigation(self: &Arc<Self>) -> Result<super::PromptLease, SessionError> {
+        self.with_quiescence(|lifecycle, _, _| {
+            let id = format!("prompt-{}", mimir_memory::new_session_id());
+            lifecycle
+                .begin_prompt(id.clone())
+                .map_err(SessionError::Busy)?;
+            Ok(self.prompt_lease(id))
+        })
+        .ok_or_else(|| SessionError::Busy("navigation requires an idle session".into()))?
+    }
+
     pub(crate) fn retire_if_quiescent(&self, epoch: u64) -> bool {
         self.with_quiescence(|lifecycle, composition, children| {
             if epoch == u64::MAX || self.eligibility_epoch_locked(lifecycle, children) != epoch {

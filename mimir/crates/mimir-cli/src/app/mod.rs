@@ -15,6 +15,7 @@ mod prompt_flow;
 mod retained_terminals;
 mod session_events;
 mod session_flow;
+pub(crate) use session_flow::create_tree_fork;
 mod transition;
 pub(crate) use transition::resolve_and_configure_connection;
 

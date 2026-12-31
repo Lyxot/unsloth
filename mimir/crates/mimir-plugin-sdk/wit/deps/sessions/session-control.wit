@@ -584,6 +584,9 @@ interface session-control {
     /// Releasing this attachment is distinct from releasing the execution lease.
     record retirement { released: bool, lease-released: bool }
 
+    enum branch-action { fork, rewind }
+    record branch-result { session-id: string, editor-text: option<string> }
+
     resource session {
         /// Live inventory, not provider health or credential verification; reading does not reconnect.
         models: async func(context: borrow<call-context>) -> result<list<provider-choice>, session-error>;
@@ -605,6 +608,8 @@ interface session-control {
         state: async func(context: borrow<call-context>) -> result<view-state, session-error>;
         /// A cut or anchor that is not on its journal is `not-found`.
         read-entries: async func(context: borrow<call-context>, selection: entry-selection) -> result<entry-page, session-error>;
+        /// Branches from a saved message on the current root path. Rewind requires a user prompt.
+        branch: async func(context: borrow<call-context>, action: branch-action, leaf: string, entry-id: string) -> result<branch-result, session-error>;
         public-entry: func(context: borrow<call-context>, cut: journal-cut, id: string) -> result<entry-content, session-error>;
         /// Committed model conversation, not the public transcript; at most 4096 messages or 4 MiB, zero selects none.
         context-snapshot: async func(context: borrow<call-context>, selection: context-selection) -> result<context-snapshot, session-error>;

@@ -675,6 +675,22 @@ impl wit::HostSessionWithStore<GuestStore> for HasSelf<GuestStore> {
         })
     }
 
+    async fn branch(
+        accessor: &Accessor<GuestStore>,
+        handle: Resource<wit::Session>,
+        context: CallContext,
+        action: wit::BranchAction,
+        leaf: String,
+        entry_id: String,
+    ) -> Result<wit::BranchResult, SessionError> {
+        let session = accessor.with(|mut access| {
+            let store = access.get();
+            operation(store, &context)?;
+            session(store, &handle)
+        })?;
+        session.branch(action, leaf, entry_id).await
+    }
+
     async fn decide_plan(
         accessor: &Accessor<GuestStore>,
         handle: Resource<wit::Session>,

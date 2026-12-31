@@ -179,12 +179,18 @@ function UserMessage({
   );
 }
 
+export const PromptEditor = createContext<{ id: string; content: React.ReactNode } | null>(null);
+export const HistoryActions = createContext<((row: CodingRow) => React.ReactNode) | null>(null);
+
 const userTags = { plan: <PlanRequestChip />, goal: <GoalTag /> };
 
 function UserBlock({
   block,
 }: { block: Extract<TranscriptBlock, { kind: "user" }> }) {
   const text = block.row.text ?? "";
+  const historyActions = useContext(HistoryActions);
+  const editor = useContext(PromptEditor);
+  if (editor && editor.id === block.row.id) return editor.content;
   const authored = !block.row.image_count || block.row.images_separate;
   const createdAt = block.row.entry_id && block.row.at ? Date.parse(block.row.at) : Number.NaN;
   return (
@@ -197,7 +203,10 @@ function UserBlock({
       clipped={block.row.clipped}
       chip={block.tag && userTags[block.tag]}
       actions={block.row.entry_id && text.trim() && authored && (
-        <CopyText text={text} kind="prompt" />
+        <>
+          <CopyText text={text} kind="prompt" />
+          {historyActions?.(block.row)}
+        </>
       )}
     />
   );
@@ -223,6 +232,7 @@ function ProseBlock({
   latest: boolean;
 }) {
   const text = block.text;
+  const historyActions = useContext(HistoryActions);
   const reply = block.replyText ?? text;
   return (
     <div
@@ -246,6 +256,7 @@ function ProseBlock({
         <div className={`mt-1.5 -ml-[var(--icon-btn-inset)] flex min-h-8 min-w-0 flex-wrap items-center gap-1 ${latest ? "" : revealActions}`}>
           <CopyText text={reply} kind="reply" />
           {block.row.entry_id && <ReadReply text={reply} />}
+          {historyActions?.(block.row)}
           {actions}
         </div>
       )}
