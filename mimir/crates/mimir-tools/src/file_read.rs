@@ -7,8 +7,11 @@ use crate::{
     ToolOutputProfile, ToolPresentation, ToolResult, ToolRetryPolicy,
 };
 use crate::{
-    file_access, file_context::sha256_hex, path_guidance::workspace_display, source_rows,
-    text::split_file_text,
+    file_access,
+    file_context::sha256_hex,
+    path_guidance::workspace_display,
+    source_rows,
+    text::{LineEnding, split_file_text},
 };
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -267,11 +270,22 @@ async fn read_one_file(
         (lines_returned > 0).then(|| usize_to_u64(start_index.saturating_add(1)));
     let actual_end_line = (lines_returned > 0).then(|| usize_to_u64(preview.end_index));
     let display_path = workspace_display(&path, &ctx.working_dir);
+    let ending = if lines_returned == 0 || preview.truncated || preview.end_index != total_lines {
+        ""
+    } else {
+        match split.endings.last() {
+            Some(LineEnding::Crlf) => " [Final newline: CRLF]",
+            Some(LineEnding::Lf) => " [Final newline: LF]",
+            _ if total_lines == 1 && split.lines[0].is_empty() => " [Empty content]",
+            _ => " [Final newline: none]",
+        }
+    };
     let mut section = render_file_section(
         &display_path,
         actual_start_line,
         actual_end_line,
         total_lines,
+        ending,
         &preview.text,
     );
     preview.append_continuation(&mut section, &display_path, requested_end_index, page.lines);
@@ -341,13 +355,14 @@ fn render_file_section(
     start_line: Option<u64>,
     end_line: Option<u64>,
     total_lines: usize,
+    ending: &str,
     content: &str,
 ) -> String {
     let mut section = String::new();
     let _ = writeln!(section, "--- {path} ---");
     match (start_line, end_line) {
         (Some(start), Some(end)) => {
-            let _ = writeln!(section, "[Lines: {start}-{end} of {total_lines}]");
+            let _ = writeln!(section, "[Lines: {start}-{end} of {total_lines}]{ending}");
         }
         _ => {
             let _ = writeln!(section, "[Lines: none of {total_lines}]");
@@ -367,7 +382,67 @@ fn usize_to_u64(value: usize) -> u64 {
 
 #[cfg(test)]
 mod page_tests {
-    use super::ReadPage;
+    use super::{ReadFileTool, ReadPage, Tool};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn read_reports_each_files_final_newline_only_at_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = crate::test_support::tool_context(dir.path().to_path_buf());
+        for (name, text) in [
+            ("a", "one\r\ntwo"),
+            ("b", "one\ntwo\r\n"),
+            ("c", "one\r\ntwo\n"),
+            ("d", "\u{feff}"),
+            ("e", "single"),
+            ("f", "\nlast"),
+        ] {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let result = ReadFileTool
+            .execute(json!({"paths":["a","b","c","d","e","f"]}), &ctx)
+            .await;
+        let headers: Vec<_> = result
+            .content
+            .lines()
+            .filter(|line| line.starts_with("[Lines:"))
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                "[Lines: 1-2 of 2] [Final newline: none]",
+                "[Lines: 1-2 of 2] [Final newline: CRLF]",
+                "[Lines: 1-2 of 2] [Final newline: LF]",
+                "[Lines: 1-1 of 1] [Empty content]",
+                "[Lines: 1-1 of 1] [Final newline: none]",
+                "[Lines: 1-2 of 2] [Final newline: none]",
+            ]
+        );
+        let last = ReadFileTool
+            .execute(json!({"paths":["c"],"start_line":2}), &ctx)
+            .await;
+        assert!(
+            last.content
+                .ends_with("[Lines: 2-2 of 2] [Final newline: LF]\n2\ttwo")
+        );
+    }
+
+    #[tokio::test]
+    async fn read_omits_final_newline_for_partial_and_hidden_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = crate::test_support::tool_context(dir.path().to_path_buf());
+        std::fs::write(dir.path().join("a"), "one\ntwo\n").unwrap();
+        std::fs::write(dir.path().join("b"), "x".repeat(ReadPage::MAX_CHARS)).unwrap();
+        let result = ReadFileTool
+            .execute(json!({"paths":["a","b"],"end_line":1}), &ctx)
+            .await;
+        assert!(result.content.contains("[Lines: 1-1 of 2]\n1\tone"));
+        assert!(result.content.contains("[Lines: 1-1 of 1]\n1\t[line of"));
+        let beyond = ReadFileTool
+            .execute(json!({"paths":["a"],"start_line":3}), &ctx)
+            .await;
+        assert!(beyond.content.ends_with("[Lines: none of 2]\n"));
+    }
 
     #[test]
     fn a_page_fits_a_small_window() {
