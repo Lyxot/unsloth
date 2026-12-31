@@ -73,6 +73,19 @@ const answers: NativeAnswer[] = [
     freeform_text: "Keep this draft",
   },
 ];
+test("the next question can take focus from an answer in its turn only", () => {
+  const rows: CodingRow[] = ["earlier", "request"].map((id) => ({
+    id,
+    kind: "user",
+    answer: { request_id: id, user_request_id: `answer-${id}`, answers },
+  }));
+  const state = { native: waiting("followup"), rows };
+  assert.equal(questionFlow.followsAnswer(state, "answer-request"), true);
+  assert.equal(questionFlow.followsAnswer(state, "answer-earlier"), false);
+  assert.equal(questionFlow.followsAnswer(state, "missing"), false);
+  assert.equal(questionFlow.followsAnswer(state, null), false);
+});
+
 function harness() {
   let deliver!: (view: unknown) => Promise<void>;
   let failWatch!: (reason: unknown) => void;

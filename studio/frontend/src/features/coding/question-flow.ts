@@ -6,6 +6,17 @@ import type { CodingRow, NativeAnswer, NativeQuestion } from "./run-types.ts";
 import type { OptionPager } from "./ui/numbered-option-card.tsx";
 import type { RequestQueue } from "./workspace-model.ts";
 
+/** Focus left on the previous answer can follow another question in this turn. */
+export function followsAnswer(
+  state: Pick<CodingRunState, "native" | "rows">,
+  answerId: string | null,
+): boolean {
+  const request = state.native?.active_request;
+  return Boolean(request && answerId && state.rows.some(
+    (row) => row.answer?.user_request_id === answerId && row.answer.request_id === request,
+  ));
+}
+
 /** The form's exact request, under the current live view's answer authority. */
 export function questionLive(
   state: Pick<CodingRunState, "answerTargets">,
