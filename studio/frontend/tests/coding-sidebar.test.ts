@@ -545,6 +545,14 @@ test("the first header offers Display options and a new conversation", () => {
   );
 });
 
+test("Personal memory is only available for the editable draft before submission", () => {
+  const page = source("features/coding/coding-page.tsx");
+  assert.match(
+    page,
+    /<CodingContextUsage\s+run=\{run\}\s+draft=\{!state\.pending && !state\.autoSend && editableDraft === state\.draft \? editableDraft : null\}/,
+  );
+});
+
 test("Coding renders inside the app shell, with the app sidebar", () => {
   const root = source("app/routes/__root.tsx");
   assert.doesNotMatch(root, /RootRouteLayout|parked[=}]/);

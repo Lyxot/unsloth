@@ -168,7 +168,9 @@ export function CodingComposer({
   footer,
   questionFocus = false,
   onQuestionFocusRelease,
+  onEditableDraft,
 }: {
+  onEditableDraft?: (draft: CodingInputDraft | null) => void;
   conversationId: string | null;
   run: CodingRun | null;
   state: CodingRunState | null;
@@ -619,6 +621,12 @@ export function CodingComposer({
   // ordinary prompt and its draft stay mounted underneath.
   const decision = state ? composerDecision(state) : null;
   const ownsInput = decisionOwnsInput(decision) || (landing && landingGoal);
+  const editable = canEdit && !ownsInput && !autoSend && !carriedGoal && !state?.native?.user_requests.length;
+  useLayoutEffect(() => {
+    if (!editable || !onEditableDraft) return;
+    onEditableDraft(draft);
+    return () => onEditableDraft(null);
+  }, [editable, draft, onEditableDraft]);
   useLayoutEffect(() => {
     // A hidden prompt can stay focused until paint. Release it before the
     // incoming decision checks for free focus, leaving other controls alone.

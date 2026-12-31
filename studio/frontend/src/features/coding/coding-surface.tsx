@@ -253,7 +253,9 @@ export function CodingSurface({
   onGoalCarried,
   onConfigured,
   onRun,
+  onEditableDraft,
 }: {
+  onEditableDraft?: (draft: CodingInputDraft | null) => void;
   /** The open conversation's run, for surfaces outside this one. */
   onRun: (run: CodingRun | null) => void;
   conversationId: string | null;
@@ -513,6 +515,7 @@ export function CodingSurface({
   ) : null;
   const composer = (
     <CodingComposer
+      onEditableDraft={onEditableDraft}
       conversationId={conversationId}
       run={run}
       state={state}
