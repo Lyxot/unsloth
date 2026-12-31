@@ -95,7 +95,7 @@ function chatMeta(value: unknown): CodingChatMeta {
       unread: value.unread,
       seen_at: value.seen_at,
     };
-  throw new Error("Unsloth couldn't read the chat details.");
+  throw new Error("Unsloth could not read the chat details.");
 }
 
 function chatGit(value: unknown): CodingChatGit | null {
