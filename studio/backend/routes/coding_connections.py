@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from contextlib import asynccontextmanager, nullcontext
 from email.utils import format_datetime, parsedate_to_datetime
@@ -57,6 +58,38 @@ def _retry_headers(
     return headers
 
 
+async def _provider_error(upstream: httpx.Response) -> dict[str, str]:
+    error = {"message": f"Provider returned HTTP {upstream.status_code}."}
+    if upstream.status_code not in (400, 413, 422):
+        return error
+
+    # Preserve the signal for native compaction without forwarding provider details.
+    body = bytearray()
+    try:
+        with anyio.fail_after(1):
+            async for chunk in upstream.aiter_bytes():
+                if len(body) + len(chunk) > 8192:
+                    return error
+                body.extend(chunk)
+        payload = json.loads(body)
+    except (TimeoutError, httpx.HTTPError, httpx.StreamError, ValueError, RecursionError):
+        return error
+    detail = payload.get("error", payload) if isinstance(payload, dict) else None
+    if isinstance(detail, dict):
+        for field in ("code", "type"):
+            value = detail.get(field)
+            if isinstance(value, str) and value.strip().lower() in (
+                "context_length_exceeded",
+                "model_context_window_exceeded",
+                "request_too_large",
+            ):
+                return {
+                    "code": "context_length_exceeded",
+                    "message": "Maximum context length exceeded.",
+                }
+    return error
+
+
 class ConnectionResponse(Response):
     def __init__(
         self,
@@ -96,11 +129,7 @@ class ConnectionResponse(Response):
                 async with self._open() as upstream:
                     if not upstream.is_success:
                         response = JSONResponse(
-                            {
-                                "error": {
-                                    "message": f"Provider returned HTTP {upstream.status_code}."
-                                }
-                            },
+                            {"error": await _provider_error(upstream)},
                             status_code = upstream.status_code if upstream.is_error else 502,
                             headers = _retry_headers(
                                 upstream.headers.get("retry-after"),

@@ -193,3 +193,43 @@ def test_coding_response_failure_does_not_expose_upstream_credentials(monkeypatc
         assert "private-token" not in repr(sent)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "status,detail,overflow",
+    [
+        (400, {"code": "context_length_exceeded"}, True),
+        (413, {"type": "request_too_large"}, True),
+        (422, {"code": "model_context_window_exceeded"}, True),
+        (400, {"code": "invalid_request_error"}, False),
+        (400, {"code": ["context_length_exceeded"]}, False),
+        (400, {"code": "context_length_exceeded", "extra": "x" * 16384}, False),
+        (429, {"code": "context_length_exceeded"}, False),
+    ],
+)
+def test_coding_proxy_preserves_only_context_overflow(status, detail, overflow):
+    from contextlib import asynccontextmanager
+    from routes.coding_connections import ConnectionResponse
+    from utils.account_context import current_account
+
+    @asynccontextmanager
+    async def exchange():
+        yield httpx.Response(
+            status,
+            json = {"error": {**detail, "message": "private request details"}},
+            headers = {"retry-after": "3"},
+        )
+
+    async def run():
+        response = ConnectionResponse(exchange(), current_account())
+        async with httpx.AsyncClient(
+            transport = httpx.ASGITransport(app = response), base_url = "http://test"
+        ) as client:
+            result = await client.post("/")
+        assert result.status_code == status
+        assert result.headers["retry-after"] == "3"
+        assert "private request details" not in result.text
+        expected = "context_length_exceeded" if overflow else None
+        assert result.json()["error"].get("code") == expected
+
+    asyncio.run(run())
