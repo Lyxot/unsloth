@@ -110,6 +110,7 @@ impl Receipts {
 #[derive(Default)]
 pub struct Diagnostics {
     prompt: Option<Value>,
+    request_parts: (u64, u64),
     context_window: Option<u64>,
     request_usage: Option<Value>,
     last_call: Option<Value>,
@@ -135,11 +136,19 @@ impl Diagnostics {
         self.compression = Some(json!({"request_id":request,"status":"running","phase":null}));
     }
     pub fn reconcile(&mut self, state: &api::ViewState) {
-        let active = state.running_configuration.as_ref().unwrap_or(&state.configuration);
+        let active = state
+            .running_configuration
+            .as_ref()
+            .unwrap_or(&state.configuration);
         let route = (active.provider.clone(), active.model.clone());
-        if self.route.as_ref().is_some_and(|previous| previous != &route) {
+        if self
+            .route
+            .as_ref()
+            .is_some_and(|previous| previous != &route)
+        {
             self.context_window = None;
             self.prompt = None;
+            self.request_parts = (0, 0);
             self.last_call = None;
             self.last_response = None;
             self.request_usage = None;
@@ -226,6 +235,7 @@ impl Diagnostics {
         self.sequence = Some(sequence);
         match &value.observation.event {
             Event::InputAccepted(_) => {
+                self.request_parts = (0, 0);
                 self.request_usage = None;
                 self.last_call = None;
                 self.execution = None;
@@ -239,12 +249,17 @@ impl Diagnostics {
                 self.stale = false;
             }
             Event::ContextSnapshot(v) => {
+                // Post-reply projections measure messages only. Reuse the last request overhead.
+                if v.system_prompt_tokens != 0 || v.tool_definitions_tokens != 0 {
+                    self.request_parts = (v.system_prompt_tokens, v.tool_definitions_tokens);
+                }
+                let (system, tools) = self.request_parts;
                 self.prompt = Some(
                     json!({"used_prompt_tokens":v.used_prompt_tokens,"confirmed_prompt_tokens":v.confirmed_prompt_tokens,
                     "estimated_tail_tokens":v.estimated_tail_tokens,"provider_confirmed":v.provider_confirmed,
                     "estimate":{
-                        "system":v.system_prompt_tokens,
-                        "tools":v.tool_definitions_tokens,
+                        "system":system,
+                        "tools":tools,
                         "messages":v.conversation_history_tokens,
                         "results":v.tool_results_tokens,
                         "attachments":v.attachments_tokens
