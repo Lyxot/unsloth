@@ -48,7 +48,7 @@ def check_catalog(catalog: dict, *, allow_git: bool = True) -> Setup:
     if not _supports(catalog.get("runtime_version"), HOST):
         return Setup(
             "incompatible",
-            f"Update Mimir and its Studio plugins together. Code needs Mimir {HOST} or a compatible patch release.",
+            f"Update Mimir and its Unsloth plugins together. Code needs Mimir {HOST} or a compatible patch release.",
         )
     packages = {p["id"]: p for p in catalog["packages"]}
     git_enabled = False
@@ -72,7 +72,7 @@ def check_catalog(catalog: dict, *, allow_git: bool = True) -> Setup:
                 return Setup("missing", f"Install the {plugin_id} plugin to use Code.")
             return Setup(
                 "incompatible",
-                f"Code needs {plugin_id} {version} enabled for headless use. Update the Studio plugins together.",
+                f"Code needs {plugin_id} {version} enabled for headless use. Update the Unsloth plugins together.",
             )
     return Setup("ready", git_enabled = git_enabled)
 
@@ -118,7 +118,7 @@ def _development_package(root: Path, plugin_id: str) -> Path:
         or manifest.get("artifact") != "plugin.wasm"
         or not (package / "plugin.wasm").is_file()
     ):
-        raise ValueError("Invalid Studio plugin package")
+        raise ValueError("Invalid Unsloth plugin package")
     return package
 
 
@@ -148,9 +148,9 @@ async def prepare(executable: str, env: dict[str, str], bundle: str | None) -> S
         data = await _run(executable, env, "list", "--json")
         return check_catalog(json.loads(data), allow_git = allow_git)
     except FileNotFoundError:
-        return Setup("missing", "Studio couldn't find Mimir. Check the coding agent installation.")
+        return Setup("missing", "Unsloth couldn't find Mimir. Check the coding agent installation.")
     except (OSError, ValueError, TypeError, KeyError, AttributeError, asyncio.TimeoutError):
         return Setup(
             "incompatible",
-            "Studio couldn't read Mimir's plugin list. Check the coding agent installation.",
+            "Unsloth couldn't read Mimir's plugin list. Check the coding agent installation.",
         )

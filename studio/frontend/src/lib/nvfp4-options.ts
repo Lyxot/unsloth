@@ -4,7 +4,7 @@
 /** Third item: why it is disabled. */
 export type SelectOption = readonly [value: string, label: string, disabledReason?: string | null];
 
-export const NVFP4_DISABLED_HINT = "Off in this build. Start Studio with UNSLOTH_NVFP4_DIFFUSION=1 to enable it.";
+export const NVFP4_DISABLED_HINT = "Off in this build. Start Unsloth Studio with UNSLOTH_NVFP4_DIFFUSION=1 to enable it.";
 
 function isNvfp4(value: string): boolean {
   return value.trim().toLowerCase() === "nvfp4";

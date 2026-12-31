@@ -404,7 +404,7 @@ export async function generateVideo(
     body: JSON.stringify(body),
   });
   const unanswered = () =>
-    Object.assign(new Error("Studio did not answer in time."), { unslothTransportFailure: true });
+    Object.assign(new Error("Unsloth did not answer in time."), { unslothTransportFailure: true });
   // A proxy's error, or a connection dropped before the body, may still mean the clip was taken.
   if ([502, 504, 520, 522, 524].includes(response.status)) throw unanswered();
   if (!response.ok) return parseJson(response);

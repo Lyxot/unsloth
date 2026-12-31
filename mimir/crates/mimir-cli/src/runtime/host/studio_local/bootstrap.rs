@@ -30,11 +30,11 @@ impl Bootstrap {
         reader
             .take(LIMIT + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| "Studio local bootstrap pipe could not be read.")?;
+            .map_err(|_| "Local model bootstrap pipe could not be read.")?;
         if bytes.len() as u64 > LIMIT {
-            return Err("Studio local bootstrap exceeds its size limit.".into());
+            return Err("Local model bootstrap exceeds its size limit.".into());
         }
-        serde_json::from_slice(&bytes).map_err(|_| "Studio local bootstrap is invalid.".into())
+        serde_json::from_slice(&bytes).map_err(|_| "Local model bootstrap is invalid.".into())
     }
 
     pub(crate) fn connect(self) -> Result<StudioLocal, String> {
@@ -49,7 +49,7 @@ fn inherited_pipe(descriptor: &std::ffi::OsStr) -> Result<std::fs::File, String>
     let fd = descriptor
         .to_str()
         .and_then(|text| text.parse::<i32>().ok())
-        .ok_or("Studio local bootstrap descriptor is invalid.")?;
+        .ok_or("Local model bootstrap descriptor is invalid.")?;
     // SAFETY: the launcher transfers ownership of this inherited FD, and
     // process entry runs before anything else could own it.
     Ok(unsafe { std::fs::File::from_raw_fd(fd) })
@@ -62,12 +62,12 @@ fn inherited_pipe(descriptor: &std::ffi::OsStr) -> Result<std::fs::File, String>
         .to_str()
         .and_then(|text| text.parse::<usize>().ok())
         .filter(|handle| *handle != 0)
-        .ok_or("Studio local bootstrap handle is invalid.")?;
+        .ok_or("Local model bootstrap handle is invalid.")?;
     // SAFETY: as above, for the handle this process inherited.
     Ok(unsafe { std::fs::File::from_raw_handle(handle as std::os::windows::io::RawHandle) })
 }
 
 #[cfg(not(any(unix, windows)))]
 fn inherited_pipe(_descriptor: &std::ffi::OsStr) -> Result<std::fs::File, String> {
-    Err("Studio local inherited-pipe bootstrap is unavailable on this platform.".into())
+    Err("Local model inherited-pipe bootstrap is unavailable on this platform.".into())
 }

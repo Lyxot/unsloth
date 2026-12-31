@@ -31,7 +31,7 @@ async def _require_owner(current_subject: str = Depends(get_current_subject)) ->
 
 def _require_ui_session(via_api_key: bool = Depends(authenticated_via_api_key)) -> None:
     if via_api_key:
-        raise HTTPException(status_code = 403, detail = "Claude Desktop needs a Studio UI session.")
+        raise HTTPException(status_code = 403, detail = "Claude Desktop needs an Unsloth UI session.")
 
 
 router = APIRouter(dependencies = [Depends(_require_owner), Depends(_require_ui_session)])
@@ -217,10 +217,10 @@ def _require_installed() -> None:
 def _loaded_model() -> tuple[dict, int]:
     model = _model()
     if model is None:
-        _fail("Load a model in Studio first.")
+        _fail("Load a model in Unsloth first.")
     window = _window(model)
     if window <= 0:
-        _fail("Load a model with a known context length in Studio first.")
+        _fail("Load a model with a known context length in Unsloth first.")
     if desktop.compacts_at(window) < desktop.PROMPT_TOKENS:
         native = int(model.get("native_context_length") or 0)
         advice = "Load a model with a longer context."

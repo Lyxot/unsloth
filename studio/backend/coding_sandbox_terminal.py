@@ -24,9 +24,9 @@ from state import tool_policy
 
 def checkout(mode: str, path: str) -> str:
     if sys.platform != "linux":
-        raise ValueError("The Studio coding terminal requires Linux.")
+        raise ValueError("The Code terminal requires Linux.")
     if installation_has_managed_accounts():
-        raise ValueError("The Studio coding terminal requires a single-owner Studio installation.")
+        raise ValueError("The Code terminal requires a single-owner Unsloth Studio installation.")
 
     tool_policy.require_tool_access(mode)
     from core.inference import sandbox_linux
@@ -34,7 +34,7 @@ def checkout(mode: str, path: str) -> str:
 
     root = validate_folder_path(path)
     if sandbox_linux._holds_studio_state(root):
-        raise ValueError("Select a project checkout outside Studio storage.")
+        raise ValueError("Select a project checkout outside Unsloth storage.")
     return root
 
 
@@ -103,7 +103,7 @@ def launch(
     start = cwd if os.path.commonpath((cwd, root)) == root else root
     if start != cwd:
         print(
-            f"Studio terminal: {cwd} is outside the sandbox, so this command starts in {root}.",
+            f"Unsloth terminal: {cwd} is outside the sandbox, so this command starts in {root}.",
             file = sys.stderr,
             flush = True,
         )
@@ -195,10 +195,10 @@ def main() -> int:
         os.environ["UNSLOTH_STUDIO_SANDBOX_HOME"] = cwd
         return check(mode, request["command"], cwd)
     except HTTPException as exc:
-        print(f"Studio terminal: {exc.detail}", file = sys.stderr)
+        print(f"Unsloth terminal: {exc.detail}", file = sys.stderr)
         return 125
     except (OSError, ValueError, os_sandbox.SandboxUnavailableError) as exc:
-        print(f"Studio terminal: {exc}", file = sys.stderr)
+        print(f"Unsloth terminal: {exc}", file = sys.stderr)
         return 125
 
 

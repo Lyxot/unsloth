@@ -177,7 +177,7 @@ export class StudioWebSpeechDictationAdapter implements DictationAdapter {
   listen(): StudioDictationSession {
     const SpeechRecognitionAPI = getSpeechRecognitionAPI();
     if (!SpeechRecognitionAPI || !navigator.mediaDevices?.getUserMedia) {
-      throw new Error("Speech recognition is not supported in this browser.");
+      throw new Error("Speech recognition is unavailable here.");
     }
 
     const outcome = beginDictationSession();

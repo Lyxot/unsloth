@@ -69,7 +69,7 @@ export function ProjectOverlapDialog({
             </ul>
           </details>
           <p className="text-muted-foreground">
-            Studio doesn't lock the folder, so both chats can change the same
+            Unsloth doesn't lock the folder, so both chats can change the same
             files.
           </p>
           {disabled && (

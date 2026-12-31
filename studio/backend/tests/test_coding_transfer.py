@@ -402,7 +402,7 @@ async def test_parts_the_harness_never_sends_end_the_view_instead_of_showing_par
     parts = _split_as_harness(3, _approval_state(200_000))
     state = {"subscription": "view", "position": 4, "event": {"type": "state", "state": None}}
     unreadable = {
-        "message": "Studio received an update it couldn't read. Reconnect to load the chat again.",
+        "message": "Unsloth received an update it couldn't read. Reconnect to load the chat again.",
         "code": "protocol",
         "requires_reopen": False,
     }

@@ -1718,7 +1718,7 @@ async def replace_local_token(
     no_credential: WithoutCredential = False,
 ):
     if not _may_read_this_computer(via_api_key, no_credential):
-        raise HTTPException(status_code = 403, detail = "Open Studio on this computer.")
+        raise HTTPException(status_code = 403, detail = "Open Unsloth on this computer.")
     target, headers = _resolve_token_update(payload)
     probe = await _test_server(target["url"], headers, False, {})
     if not probe.ok:
@@ -2190,7 +2190,7 @@ def get_google_approval(
     from state.tool_approvals import google_approval_preview
 
     if via_api_key or no_credential:
-        raise HTTPException(status_code = 403, detail = "Review Google actions in Studio.")
+        raise HTTPException(status_code = 403, detail = "Review Google actions in Unsloth.")
     preview = google_approval_preview(approval_id, session_id)
     if preview is None:
         raise HTTPException(status_code = 404, detail = "No pending Google action.")
@@ -2207,7 +2207,7 @@ def answer_google_approval(
 ):
     from state.tool_approvals import resolve_tool_decision
     if via_api_key or no_credential:
-        raise HTTPException(status_code = 403, detail = "Review Google actions in Studio.")
+        raise HTTPException(status_code = 403, detail = "Review Google actions in Unsloth.")
     if not resolve_tool_decision(
         approval_id, payload.decision, session_id = payload.session_id, google_approval = True
     ):
@@ -2223,7 +2223,7 @@ async def replace_google_client(
     no_credential: WithoutCredential = False,
 ):
     if via_api_key or no_credential:
-        raise HTTPException(status_code = 403, detail = "Change the Google app in Studio settings.")
+        raise HTTPException(status_code = 403, detail = "Change the Google app in Unsloth settings.")
     client_id = payload.client_id.strip()
     if not client_id or not payload.client_secret.strip():
         raise HTTPException(status_code = 400, detail = "Enter the Google client ID and secret.")

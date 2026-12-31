@@ -450,7 +450,7 @@ export function SafetensorsDownloadCard({
             }}
             repository={{
               label: "Whole repository",
-              hint: "Every weight file, also those Studio does not read",
+              hint: "Every weight file, including those Unsloth doesn’t read",
               bytes: repositoryBytes,
               start: downloadAction.onClick,
             }}

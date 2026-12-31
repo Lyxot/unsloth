@@ -203,7 +203,7 @@ def test_unknown_launches_are_refused_before_running(tmp_path, args):
         *(arg.format(root = tmp_path) for arg in args),
         stdin = json.dumps({"env": {}, "writable": []}),
     )
-    assert result.returncode == 125 and result.stderr.startswith("Studio terminal: ")
+    assert result.returncode == 125 and result.stderr.startswith("Unsloth terminal: ")
     assert not marker.exists()
 
 

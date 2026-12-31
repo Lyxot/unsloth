@@ -66,7 +66,7 @@ async def serve(server_id, config):
             return types.CallToolResult(
                 is_error = True,
                 content = [
-                    types.TextContent(type = "text", text = "Studio could not call this MCP tool.")
+                    types.TextContent(type = "text", text = "Unsloth could not call this MCP tool.")
                 ],
             )
 

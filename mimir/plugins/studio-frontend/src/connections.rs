@@ -183,7 +183,7 @@ mod registrations {
             let failure = |_| {
                 Error::new(
                     "failed",
-                    "Unable to update Studio connections. Refresh and retry.",
+                    "Unable to update Unsloth connections. Refresh and retry.",
                 )
             };
             let removed = self

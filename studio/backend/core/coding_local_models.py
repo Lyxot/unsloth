@@ -419,7 +419,7 @@ def _load_error(exc: BaseException) -> CodingRuntimeError:
 
     if not isinstance(exc, HTTPException):
         return CodingRuntimeError(
-            "failed", "Studio couldn't load the model. Studio's server log has the details."
+            "failed", "Unsloth couldn't load the model. Check the server log for details."
         )
     detail = exc.detail.get("message") if isinstance(exc.detail, dict) else exc.detail
     if isinstance(detail, str) and detail.strip():
@@ -427,10 +427,10 @@ def _load_error(exc: BaseException) -> CodingRuntimeError:
         from hub.utils.host_paths import redact_paths_in_text
         reason = redact_paths_in_text(scrub_secrets(detail.strip()))[:400]
     else:
-        reason = "Studio refused the load without a reason."
+        reason = "Unsloth refused the load without a reason."
     if exc.status_code == 409:
         return CodingRuntimeError("busy", reason)
-    return CodingRuntimeError("failed", f"Studio couldn't load the model: {reason}")
+    return CodingRuntimeError("failed", f"Unsloth couldn't load the model: {reason}")
 
 
 @dataclass

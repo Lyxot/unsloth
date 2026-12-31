@@ -235,7 +235,7 @@ pub fn child_detail(
             let error = o
                 .error
                 .as_ref()
-                .map(|_| "The subagent failed. Studio’s runtime diagnostics have the details.");
+                .map(|_| "The subagent failed. Unsloth’s runtime diagnostics have the details.");
             json!({"handle":o.handle,"attempt":o.attempt,"status":o.status,
             "result":result.map(|p|p.0),"error":error,
             "result_clipped":result.is_some_and(|p|p.1),"error_clipped":false})
@@ -346,7 +346,7 @@ impl Projection {
             "quota_exceeded" => "Your usage limit has been reached. Try again after it resets.",
             "image_unsupported" => IMAGE_UNSUPPORTED,
             "context_overflow" => "This request exceeds the model’s context window. Shorten your message or choose a model with a larger window.",
-            _ => "The request failed. Studio's runtime diagnostics have the details.",
+            _ => "The request failed. Unsloth's runtime diagnostics have the details.",
         });
         json!({"type":"completed","request_id":value.request_id,"stop_reason":value.stop_reason,"failed":failed,"error":error})
     }

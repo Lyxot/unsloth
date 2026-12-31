@@ -420,7 +420,7 @@ export function McpAppFrame(props: McpAppFrameProps) {
   const failure =
     error ??
     (resource && !frame
-      ? "this browser has no Web Crypto to isolate it with"
+      ? "Web Crypto is unavailable for isolation"
       : null);
   if (failure) {
     return (

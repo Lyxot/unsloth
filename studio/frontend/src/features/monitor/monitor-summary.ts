@@ -108,7 +108,7 @@ export function monitorSummary({
   }
   const software = counters?.software;
   const versions = [
-    software?.studio ? `Studio ${software.studio}` : null,
+    software?.studio ? `Unsloth Studio ${software.studio}` : null,
     software?.llama_cpp
       ? `${UNSLOTH_LLAMA_CPP_NAME} ${software.llama_cpp}`
       : null,

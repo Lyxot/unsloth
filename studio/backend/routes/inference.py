@@ -15950,20 +15950,20 @@ async def load_model_for_coding(
                 backend = _peek_inference_backend()
                 # A healthy idle primary is replaceable; a starting or failed server is not.
                 if llama is not None and llama.is_active and not llama.is_loaded:
-                    return "Another model is still starting in Studio. Retry when it is ready."
+                    return "Another model is still starting in Unsloth. Retry when it is ready."
                 # The reload confirmation runs inside this load, which is itself in flight.
                 if (chat_load_active() and not own_load) or (
                     backend is not None and getattr(backend, "loading_models", None)
                 ):
-                    return "Studio is loading another model. Retry when it finishes."
+                    return "Unsloth is loading another model. Retry when it finishes."
                 if backend is not None and backend.active_model_name:
-                    return "A non-GGUF model is loaded in Studio Chat. Eject it there, then retry."
+                    return "A non-GGUF model is loaded in Unsloth Chat. Eject it there, then retry."
                 if other_inference_request_count(
                     current_request_counted = False, include_pending = False
                 ) or any(s.generations or s.refs for s in model_slots.resident()):
-                    return "Studio is answering another request. Retry when it finishes."
+                    return "Unsloth is answering another request. Retry when it finishes."
                 if model_slots.busy() or model_slots.holds_vram():
-                    return "Studio is keeping other models loaded side by side. Eject them in Chat, then retry."
+                    return "Unsloth is keeping other models loaded side by side. Eject them in Chat, then retry."
                 owner = current_owner()
                 if owner not in (None, CHAT):
                     return f"The GPU is in use by a {KIND_LABELS.get(owner, owner)} model. Eject it, then retry."
@@ -33594,7 +33594,7 @@ def _reject_misplaced_audio_parts(payload) -> None:
         ):
             _raise_unsupported_openai_parameter(
                 "messages",
-                "Studio audio replay supports recordings from one earlier user message on a turn "
+                "Unsloth audio replay supports recordings from one earlier user message on a turn "
                 "without new audio.",
             )
         if rejection := _request_audio_rejection(payload):
@@ -36248,7 +36248,7 @@ async def _proxy_to_external_provider(
         ):
             raise HTTPException(
                 status_code = 403,
-                detail = "Claude Agent is available only to the installation owner in the Studio UI.",
+                detail = "Claude Agent is available only to the installation owner in the Unsloth UI.",
             )
         if payload.stream is not True:
             raise HTTPException(status_code = 400, detail = "Claude Agent chat requires stream=true.")
@@ -48569,7 +48569,7 @@ async def _studio_embeddings(
     ):
         raise HTTPException(
             status_code = 403,
-            detail = "Studio's embedding model runs on a saved connection, which needs a UI session.",
+            detail = "Unsloth's embedding model runs on a saved connection, which needs a UI session.",
         )
     label = _public_embedding_name(model_name)
 

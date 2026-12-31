@@ -57,7 +57,7 @@ export function createRuntimeMaintenance(api: CodingRuntimeApi) {
     for (const listener of listeners) listener();
   };
   const message = (reason: unknown) =>
-    reason instanceof Error ? reason.message : "Studio couldn't reach Code.";
+    reason instanceof Error ? reason.message : "Unsloth couldn't reach Code.";
   async function refresh() {
     if (state.reading || (state.restarting && activeRestart === revision))
       return;
@@ -145,10 +145,10 @@ export function createRuntimeMaintenance(api: CodingRuntimeApi) {
         if (current === revision)
           update({
             restartUncertainty: !refused,
-            error: `${message(reason)} Studio didn't try the restart again. ${
+            error: `${message(reason)} Unsloth didn't try the restart again. ${
               refused
                 ? "If a chat is still working, stop it and wait for it to finish before you restart."
-                : "Studio couldn't confirm the restart. Wait for Code's status to update before you try again."
+                : "Unsloth couldn't confirm the restart. Wait for Code's status to update before you try again."
             }`,
           });
       } finally {

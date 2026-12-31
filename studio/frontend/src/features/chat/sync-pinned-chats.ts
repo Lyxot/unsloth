@@ -51,7 +51,7 @@ function createRuntime(sessionScope: string) {
     writeFallback: journal.writeFallback,
     onUnsupported: () =>
       toast.info(
-        "This server saves pins in this browser. They will sync after the server is updated.",
+        "Pins are saved on this device. They will sync after the server is updated.",
         { id: "pinned-chats-compatibility" },
       ),
   });

@@ -442,7 +442,7 @@ async def test_an_unreadable_permissions_reply_is_a_plain_gateway_error(coding_a
     assert response.status_code == 502
     assert (
         response.json()["detail"]
-        == "The terminal plugin reported permissions Studio could not read."
+        == "Unsloth couldn't read the permissions reported by the terminal plugin."
     )
 
 
@@ -450,7 +450,7 @@ async def test_an_unreadable_permissions_reply_is_a_plain_gateway_error(coding_a
 @pytest.mark.parametrize(
     "code,status,detail",
     [
-        ("closed", 409, "This chat closed before Studio could finish. Try again."),
+        ("closed", 409, "This chat closed before Unsloth could finish. Try again."),
         ("not_ready", 409, "This chat is not ready yet. Try again in a moment."),
         ("cancelled", 503, "Coding stopped before it could finish. Try again."),
     ],

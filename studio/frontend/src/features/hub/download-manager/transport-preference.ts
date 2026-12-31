@@ -144,7 +144,7 @@ export function useTransportMode(): [
       );
       toast.error(
         savedLocally
-          ? "Saved for this browser, but not for this install."
+          ? "Saved on this device only."
           : "Couldn't save the download transport preference.",
       );
     });

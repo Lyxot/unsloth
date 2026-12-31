@@ -87,7 +87,7 @@ function checkedWorkspace(workspace: GitWorkspace): GitWorkspace {
     ].some((value) => value !== null && typeof value !== "string") ||
     typeof workspace.linked_worktree !== "boolean"
   ) {
-    throw new Error("Studio couldn't read the Git checkout.");
+    throw new Error("Unsloth couldn't read the Git checkout.");
   }
   return workspace;
 }
@@ -110,12 +110,12 @@ export function createGitWorkspaceClient(
       reply.outcome !== "display" ||
       reply.clipped
     ) {
-      throw new Error("Studio received an incomplete Git result. Try again.");
+      throw new Error("Unsloth received an incomplete Git result. Try again.");
     }
     try {
       return JSON.parse(reply.text) as T;
     } catch {
-      throw new Error("Studio couldn't read the Git result. Try again.");
+      throw new Error("Unsloth couldn't read the Git result. Try again.");
     }
   }
 
@@ -153,7 +153,7 @@ export function createGitWorkspaceClient(
         await dispatch<GitWorkspace>(JSON.stringify({ op: "create", id })),
       );
       if (workspace.id !== id || !workspace.base)
-        throw new Error("Studio couldn't confirm the worktree was created.");
+        throw new Error("Unsloth couldn't confirm the worktree was created.");
       return workspace;
     },
     changes: (comparison: GitComparison) =>
@@ -165,7 +165,7 @@ export function createGitWorkspaceClient(
             JSON.stringify({ op: "changes", comparison, offset }),
           );
           if (page.next_offset !== null && page.next_offset <= offset)
-            throw new Error("Studio couldn't read the Git result. Try again.");
+            throw new Error("Unsloth couldn't read the Git result. Try again.");
           pages.push(page);
           offset = page.next_offset;
         }

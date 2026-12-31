@@ -1228,7 +1228,7 @@ fn summary_default(value: api::SummaryDefault) -> Result<SummaryDefault, Session
             }
             if target.provider == crate::runtime::studio_local::PROVIDER {
                 return Err(SessionError::Invalid(
-                    "use the active model for Studio local summaries".into(),
+                    "use the active model for local summaries".into(),
                 ));
             }
             let thinking_effort = target

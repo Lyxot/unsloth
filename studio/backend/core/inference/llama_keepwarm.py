@@ -143,7 +143,9 @@ def hold_coding_model(
             raise ValueError("A coding request owner token cannot be retargeted")
         hold = CodingModelHold(backend, slot, identity)
         if any(_coding_target_matches(hold, b, s) for b, s in _coding_mutations):
-            raise _coding_refusal("Studio is changing this model right now. Try again in a moment.")
+            raise _coding_refusal(
+                "Unsloth is changing this model right now. Try again in a moment."
+            )
         if identity is None or coding_model_identity(backend) != identity:
             raise _coding_refusal(
                 "The selected model changed before Coding could use it. Try again."

@@ -186,7 +186,7 @@ fn native_error(error: api::SessionError) -> Error {
         }
         api::SessionError::Failed(message) if message == "command requires the native TUI" => (
             "unsupported_command",
-            "This command requires the native terminal UI and cannot run in Studio.",
+            "This command requires the native terminal UI and cannot run in Unsloth.",
         ),
         api::SessionError::Failed(message) if message == "command requires a connected model" => (
             "not_ready",

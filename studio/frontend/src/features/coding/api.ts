@@ -42,7 +42,7 @@ export async function codingRequest(
       reason.unslothTransportFailure === true
     )
       throw new Error(
-        "Studio couldn't confirm this went through, and work may still be running. Check the chat before you try again.",
+        "Unsloth couldn't confirm this went through, and work may still be running. Check the chat before you try again.",
         { cause: reason },
       );
     // Aborts and account/authentication policy errors retain their own identity.
@@ -95,7 +95,7 @@ function chatMeta(value: unknown): CodingChatMeta {
       unread: value.unread,
       seen_at: value.seen_at,
     };
-  throw new Error("Studio sent chat details it could not read.");
+  throw new Error("Unsloth couldn't read the chat details.");
 }
 
 function chatGit(value: unknown): CodingChatGit | null {
@@ -116,7 +116,7 @@ function openedConversation(info: CodingConversation): CodingConversation {
     info.runtime_generation < 1
   )
     throw new Error(
-      "Studio couldn't confirm this chat opened. Reopen it from the sidebar.",
+      "Unsloth couldn't confirm this chat opened. Reopen it from the sidebar.",
     );
   return info;
 }
@@ -149,11 +149,11 @@ export const codingApi: CodingApi = {
       if (cursor === null) return conversations;
       if (typeof cursor !== "string" || cursor.length === 0)
         throw new Error(
-          "Studio couldn't load the full chat list. Refresh to try again.",
+          "Unsloth couldn't load the full chat list. Refresh to try again.",
         );
       if (cursors.has(cursor))
         throw new Error(
-          "Studio couldn't load the full chat list. Refresh to try again.",
+          "Unsloth couldn't load the full chat list. Refresh to try again.",
         );
       cursors.add(cursor);
     }
@@ -196,7 +196,7 @@ export const codingApi: CodingApi = {
       typeof body.message === "string"
     )
       return { ok: false, code: body.code, message: body.message };
-    throw new Error("Studio sent a delete result it could not read.");
+    throw new Error("Unsloth couldn't read the result of the deletion.");
   },
   async createConversation(cwd, configuration, planSource) {
     const response = await codingRequest("/conversations", {
@@ -471,7 +471,7 @@ export function createCodingRunApi(openingGeneration: number): RunApi {
     const overlap = projectOverlap(await response.json());
     if (!overlap)
       throw new Error(
-        "Studio couldn't check for other chats working in this folder. Nothing was sent.",
+        "Unsloth couldn't check for other chats working in this folder. Nothing was sent.",
       );
     return overlap;
   },
@@ -583,7 +583,7 @@ export function createCodingRunApi(openingGeneration: number): RunApi {
         },
       );
       if (!response.body)
-        throw new Error("Studio lost the connection to this chat. Reconnect to keep following it.");
+        throw new Error("Unsloth lost the connection to this chat. Reconnect to keep following it.");
       if (!signal.aborted) onConnected();
       await consumeCodingEvents(response.body, signal, onView);
     },

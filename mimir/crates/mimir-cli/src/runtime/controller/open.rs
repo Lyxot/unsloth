@@ -85,7 +85,7 @@ impl RuntimeHost {
                         Ok(prepared) => registrations = prepared,
                         Err(error) => {
                             request.session_config.custom_providers.remove(crate::runtime::studio_local::PROVIDER);
-                            local_unavailable = Some(format!("{error} Refresh models, then retry the saved Studio local selection."));
+                            local_unavailable = Some(format!("{error} Refresh models, then retry the saved Unsloth local selection."));
                         }
                     }
                 }

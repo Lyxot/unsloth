@@ -139,7 +139,7 @@ const MAX_TEXT = 2 * 1024 * 1024;
 const errorText = (reason: unknown) =>
   reason instanceof Error
     ? reason.message
-    : "Studio couldn't confirm that this worked.";
+    : "Unsloth couldn't confirm that this worked.";
 
 /** Ephemeral Session View; the only durable browser record is pending delivery identity. */
 export function createCodingRun(
@@ -216,7 +216,7 @@ export function createCodingRun(
     const pending = commandStore.load();
     if (pending) state.uncertainCommand = { ...pending, reconciled: false };
   } catch (reason) {
-    state.storageError = `Command storage unavailable. Studio didn't send the command again. ${errorText(reason)}`;
+    state.storageError = `Command storage unavailable. Unsloth didn't send the command again. ${errorText(reason)}`;
   }
   let attachment = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -351,7 +351,7 @@ export function createCodingRun(
         ...form,
         status: "inactive",
         error:
-          "This question has closed, and Studio couldn't confirm your answer arrived. This draft can't answer another question.",
+          "This question has closed, and Unsloth couldn't confirm your answer arrived. This draft can't answer another question.",
       };
     });
     for (const question of pending)
@@ -455,10 +455,10 @@ export function createCodingRun(
       stopping: canRetry || (terminal && !stillActive) ? null : state.stopping,
       retryStop: canRetry ? request : null,
       error: canRetry
-        ? "The run is still going, and Studio couldn't confirm your Stop arrived. Press Stop again to retry."
+        ? "The run is still going, and Unsloth couldn't confirm your Stop arrived. Press Stop again to retry."
         : terminal && !stillActive
           ? null
-          : "Studio couldn't confirm the run has stopped. Wait for it to finish stopping, or reopen the chat from the sidebar to check.",
+          : "Unsloth couldn't confirm the run has stopped. Wait for it to finish stopping, or reopen the chat from the sidebar to check.",
     });
   };
   let modeAwaiting = false;
@@ -668,7 +668,7 @@ export function createCodingRun(
     const page = await readPage(root.cut, "latest", signal);
     if (signal.aborted) return;
     if (page.newer)
-      throw new Error("Studio couldn't load the latest messages. Reconnect to try again.");
+      throw new Error("Unsloth couldn't load the latest messages. Reconnect to try again.");
     saved = page.rows.map((row) => ({ ...row, historical: true }));
     provisional = [];
     liveInvocations = new Set(root.live_invocations);
@@ -701,7 +701,7 @@ export function createCodingRun(
     signal: AbortSignal,
   ) {
     if (!cut)
-      throw new Error("Studio received an update it couldn't read. Reconnect to load the chat again.");
+      throw new Error("Unsloth received an update it couldn't read. Reconnect to load the chat again.");
     if (JSON.stringify(cut.journal) !== JSON.stringify(root.cut.journal))
       return;
     if (cut.leaf !== root.cut.leaf) {
@@ -787,7 +787,7 @@ export function createCodingRun(
     } else if (event.type === "activity") {
       const rows = event.rows as CodingRow[];
       if (!Array.isArray(rows))
-        throw new Error("Studio received an update it couldn't read. Reconnect to load the chat again.");
+        throw new Error("Unsloth received an update it couldn't read. Reconnect to load the chat again.");
       if (event.child) childView.activity(event.child as ChildIdentity, rows);
       else {
         for (const row of rows) {
@@ -814,7 +814,7 @@ export function createCodingRun(
         error: stopped ? null : state.error,
       });
       returnUnsupportedImage();
-    } else throw new Error("Studio received an update it couldn't read. Reconnect to load the chat again.");
+    } else throw new Error("Unsloth received an update it couldn't read. Reconnect to load the chat again.");
   }
   async function consume(
     value: unknown,
@@ -837,7 +837,7 @@ export function createCodingRun(
       !view.event
     )
       throw new Error(
-        "Studio received an update it couldn't read. Reconnect to load the chat again.",
+        "Unsloth received an update it couldn't read. Reconnect to load the chat again.",
       );
     const event = view.event;
     const epoch = view.observation_epoch ?? null;
@@ -848,7 +848,7 @@ export function createCodingRun(
         epoch !== observationEpoch)
     )
       throw new Error(
-        "Studio received an update it couldn't read. Reconnect to load the chat again.",
+        "Unsloth received an update it couldn't read. Reconnect to load the chat again.",
       );
     // Reset rebuilds the transcript branch, not this runtime's observation
     // lifetime. Its already-seen delivery can be replayed after reconnect too.
@@ -867,7 +867,7 @@ export function createCodingRun(
       answersAwaitCapture = true;
       const native = onBrowserClock(event.state as NativeState, Date.now());
       if (native.info.id !== id)
-        throw new Error("Studio received another chat's updates. Reconnect to load this chat again.");
+        throw new Error("Unsloth received another chat's updates. Reconnect to load this chat again.");
       childView.setConnected(false);
       const retainedWindow =
         event.type === "start" ? (historyWindow ?? readingWindow) : null;
@@ -903,7 +903,7 @@ export function createCodingRun(
       void childView.capture((event.children ?? []) as ChildAttempt[], saved);
       const activity = event.activity ?? [];
       if (!Array.isArray(activity))
-        throw new Error("Studio received an update it couldn't read. Reconnect to load the chat again.");
+        throw new Error("Unsloth received an update it couldn't read. Reconnect to load the chat again.");
       for (const item of activity)
         applyActivity(item as Record<string, unknown>, false);
       childView.setConnected(true);
@@ -933,7 +933,7 @@ export function createCodingRun(
     } else if (event.type === "state") {
       const native = onBrowserClock(event.state as NativeState, Date.now());
       if (native.info.id !== id)
-        throw new Error("Studio received another chat's updates. Reconnect to load this chat again.");
+        throw new Error("Unsloth received another chat's updates. Reconnect to load this chat again.");
       update({
         native,
         activityVersion:
@@ -1084,7 +1084,7 @@ export function createCodingRun(
       )
       .then(() => {
         if (!controller.signal.aborted)
-          throw new Error("Studio lost the connection to this chat.");
+          throw new Error("Unsloth lost the connection to this chat.");
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted || current !== incarnation) return;
@@ -1220,7 +1220,7 @@ export function createCodingRun(
           !(await sameImages(existing, input.images)))
       )
         throw new Error(
-          "Studio is still checking an earlier message. Wait for it before sending another.",
+          "Unsloth is still checking an earlier message. Wait for it before sending another.",
         );
       const original = state.uncertainSubmission ?? existing;
       if (
@@ -1297,7 +1297,7 @@ export function createCodingRun(
         !result.request_id
       )
         throw new Error(
-          "Studio couldn't confirm your message arrived.",
+          "Unsloth couldn't confirm your message arrived.",
         );
       acceptSubmission(key, result.request_id);
       // No optimistic transcript or running state: both come from the view.
@@ -1307,7 +1307,7 @@ export function createCodingRun(
       if (needsReopen(reason)) {
         requireRuntimeReopen();
         update({
-          error: `${errorText(reason)} Reopen the chat from the sidebar, then check whether your message arrived. Studio didn't send it again.`,
+          error: `${errorText(reason)} Reopen the chat from the sidebar, then check whether your message arrived. Unsloth didn't send it again.`,
         });
       } else if (reason instanceof CodingOverlapError) {
         clearPending(key);
@@ -1412,7 +1412,7 @@ export function createCodingRun(
       if (current !== incarnation) return false;
       if (result.conversation_id !== id || !Array.isArray(result.commands))
         throw new Error(
-          "Studio couldn't load the command list.",
+          "Unsloth couldn't load the command list.",
         );
       update({
         commands: result.commands,
@@ -1438,7 +1438,7 @@ export function createCodingRun(
       (result.outcome === "display" && typeof result.text !== "string") ||
       JSON.stringify(result).length > 65536
     )
-      throw new Error("Studio couldn't read the command's result.");
+      throw new Error("Unsloth couldn't read the command's result.");
   }
   function settleCommand(
     operation: string,
@@ -1484,7 +1484,7 @@ export function createCodingRun(
         receipt.conversation_id !== id ||
         receipt.operation_id !== pending.operation_id
       )
-        throw new Error("Studio couldn't read the command's result.");
+        throw new Error("Unsloth couldn't read the command's result.");
       if (receipt.status === "completed" && receipt.result) {
         verifyCommandOutcome(receipt.result, pending.operation_id);
         settleCommand(pending.operation_id, receipt.result, null);
@@ -1495,11 +1495,11 @@ export function createCodingRun(
           commandError:
             "The command is still running. Check its result before you run another.",
         });
-      } else throw new Error("Studio couldn't read the command's result.");
+      } else throw new Error("Unsloth couldn't read the command's result.");
     } catch (reason) {
       if (current === incarnation)
         update({
-          commandError: `${errorText(reason)} Studio can't tell whether the command ran. Check its effects before you run it again.`,
+          commandError: `${errorText(reason)} Unsloth can't tell whether the command ran. Check its effects before you run it again.`,
         });
     } finally {
       if (current === incarnation) update({ reconcilingCommand: false });
@@ -1513,7 +1513,7 @@ export function createCodingRun(
   async function executeCommand(name: string, tail = "") {
     if (!readyForCommand() || state.uncertainCommand || state.storageError)
       throw new Error(
-        "Wait for the chat to connect and the last command to finish. Studio didn't run this command.",
+        "Wait for the chat to connect and the last command to finish. Unsloth didn't run this command.",
       );
     if (!name || !api.command) {
       update({
@@ -1532,7 +1532,7 @@ export function createCodingRun(
     const lifetime = attachment;
     try {
       if (commandStore.load())
-        throw new Error("Studio is still checking an earlier command. Wait for it first.");
+        throw new Error("Unsloth is still checking an earlier command. Wait for it first.");
       commandStore.save(pending); // BEFORE HTTP; identity only, no arguments.
     } catch (reason) {
       update({
@@ -1562,7 +1562,7 @@ export function createCodingRun(
       if (rejected) settleCommand(operation, null, errorText(reason));
       else {
         update({
-          commandError: `${errorText(reason)} Checking whether the command ran. Studio won't run it again.`,
+          commandError: `${errorText(reason)} Checking whether the command ran. Unsloth won't run it again.`,
         });
         connect();
       }
@@ -1610,7 +1610,7 @@ export function createCodingRun(
       const edge = direction === "before" ? page.first_id : page.last_id;
       if (!page.rows.length || !edge || edge === anchor)
         throw new Error(
-          `Studio couldn't load ${label.toLowerCase()} messages. Try again or reconnect.`,
+          `Unsloth couldn't load ${label.toLowerCase()} messages. Try again or reconnect.`,
         );
       const retained = previousWindow?.rows ?? state.rows;
       const seen = new Set<string>();
@@ -1730,7 +1730,7 @@ export function createCodingRun(
           result.accepted !== true
         )
           throw new Error(
-            "Studio couldn't confirm your answer arrived.",
+            "Unsloth couldn't confirm your answer arrived.",
           );
         updateAnswer(target, { status: "accepted", error: null });
       } catch (reason) {
@@ -1750,7 +1750,7 @@ export function createCodingRun(
           status: rejected ? "error" : "uncertain",
           error: rejected
             ? errorText(reason)
-            : `${errorText(reason)} Checking whether your answer arrived. Studio won't send it again.`,
+            : `${errorText(reason)} Checking whether your answer arrived. Unsloth won't send it again.`,
         });
         if (needsReopen(reason)) {
           requireRuntimeReopen();
@@ -1791,7 +1791,7 @@ export function createCodingRun(
           configurationUncertain: !rejected,
           error: rejected
             ? errorText(reason)
-            : `${errorText(reason)} Reconnect to check the model before you change it again. Studio didn't send the change again.`,
+            : `${errorText(reason)} Reconnect to check the model before you change it again. Unsloth didn't send the change again.`,
         });
         if (needsReopen(reason)) requireRuntimeReopen();
         throw reason;
@@ -1830,7 +1830,7 @@ export function createCodingRun(
         const result = await api.setMode(id, mode);
         if (result.conversation_id !== id || result.mode !== mode)
           throw new Error(
-            "Studio couldn't confirm the mode change.",
+            "Unsloth couldn't confirm the mode change.",
           );
       } catch (reason) {
         if (current !== attachment) return;
@@ -1897,7 +1897,7 @@ export function createCodingRun(
             result.decision !== decision
           )
             throw new Error(
-              "Studio couldn't confirm your choice arrived. Check the plan's status before choosing again.",
+              "Unsloth couldn't confirm your choice arrived. Check the plan's status before choosing again.",
             );
         },
       );
@@ -1971,7 +1971,7 @@ export function createCodingRun(
           !(result.request_id === null || typeof result.request_id === "string")
         )
           throw new Error(
-            "Studio couldn't confirm the goal change.",
+            "Unsloth couldn't confirm the goal change.",
           );
         update({ goalChanging: null, goalDraft: null });
         if (state.native?.goal_controls?.revision === change.revision) {
@@ -1988,8 +1988,8 @@ export function createCodingRun(
           goalChanging: null,
           reconcilingGoal: change.action,
           goalNotice: requiresReopen
-            ? `${errorText(reason)} Reopen the chat before changing the goal. Studio did not send it again.`
-            : `${errorText(reason)} Studio did not send it again. Check the goal before trying again.`,
+            ? `${errorText(reason)} Reopen the chat before changing the goal. Unsloth did not send it again.`
+            : `${errorText(reason)} Unsloth did not send it again. Check the goal before trying again.`,
         });
         if (requiresReopen) requireRuntimeReopen();
         else connect();
@@ -2021,7 +2021,7 @@ export function createCodingRun(
         );
       if (state.uncertainSubmission)
         throw new Error(
-          "Studio is still checking whether your last message arrived. Wait for it before sending.",
+          "Unsloth is still checking whether your last message arrived. Wait for it before sending.",
         );
       if (
         state.overlapWarning ||
@@ -2151,7 +2151,7 @@ export function createCodingRun(
       const current = incarnation;
       try {
         const { withdrawn } = await api.withdraw(id, requestId);
-        if (typeof withdrawn !== "boolean") throw new Error("Studio couldn't confirm the follow-up was withdrawn.");
+        if (typeof withdrawn !== "boolean") throw new Error("Unsloth couldn't confirm the follow-up was withdrawn.");
         return withdrawn;
       } catch (reason) {
         if (current === incarnation) {
@@ -2185,7 +2185,7 @@ export function createCodingRun(
           return;
         if (result.conversation_id !== id || result.request_id !== request)
           throw new Error(
-            "Studio couldn't confirm your Stop arrived.",
+            "Unsloth couldn't confirm your Stop arrived.",
           );
         if (!result.cancel_requested) {
           update({
@@ -2205,7 +2205,7 @@ export function createCodingRun(
         if (needsReopen(reason)) {
           requireRuntimeReopen();
           update({
-            error: `${errorText(reason)} Reopen the chat from the sidebar before you do anything else. Studio didn't send Stop again.`,
+            error: `${errorText(reason)} Reopen the chat from the sidebar before you do anything else. Unsloth didn't send Stop again.`,
           });
           return;
         }
@@ -2213,7 +2213,7 @@ export function createCodingRun(
           reconcilingAction: request,
           error:
             errorText(reason) +
-            " Checking whether the run stopped. Studio won't send Stop again.",
+            " Checking whether the run stopped. Unsloth won't send Stop again.",
         });
         connect();
       }
@@ -2310,7 +2310,7 @@ export function codingSendBlockedReason(
   if (!state) return "Choose a project folder first.";
   if (state.connection !== "connected")
     return "Waiting for the chat to connect.";
-  if (state.storageError) return "Browser storage is unavailable.";
+  if (state.storageError) return "Local storage is unavailable.";
   if (state.uncertainSubmission)
     return "Checking whether your last message arrived.";
   if (state.submitting) return "Sending…";
@@ -2422,9 +2422,9 @@ export function codingRunLabel(state: CodingRunState): string {
   const preparation = state.native?.execution_preparation;
   if (preparation?.phase === "cleanup_pending")
     return "Cleanup pending · local model protection retained";
-  if (preparation?.phase === "loading") return "Loading Studio local model…";
+  if (preparation?.phase === "loading") return "Loading local model…";
   if (preparation?.phase === "busy")
-    return "Studio busy · retry when it's free";
+    return "Unsloth is busy · Try again later";
   if (preparation?.phase === "failed") return "Local model didn't load";
   if (state.native?.user_requests.length) return "Waiting for user input";
   if (state.native?.active_request) return "Running";

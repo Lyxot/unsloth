@@ -569,7 +569,7 @@ async def export_merged_model(
             if qat_run is None:
                 raise HTTPException(
                     status_code = 400,
-                    detail = "This checkpoint was not trained with QAT in Studio, so it has no "
+                    detail = "This checkpoint was not trained with QAT in Unsloth, so it has no "
                     "trained QAT scheme to export in.",
                 )
             qat_distill = qat_run[1]

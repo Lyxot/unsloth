@@ -261,7 +261,7 @@ export function useAudioSource({
       dispatch({
         type: "fail",
         message:
-          "This browser cannot record audio here. Upload a file instead.",
+          "Audio recording is unavailable here. Upload a file instead.",
       });
       return;
     }

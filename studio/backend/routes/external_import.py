@@ -26,7 +26,7 @@ logger = get_logger(__name__)
 async def _require_ui_session() -> None:
     if via_api_key_context():
         raise HTTPException(
-            status_code = 403, detail = "Importing from other apps needs a Studio UI session."
+            status_code = 403, detail = "Importing from other apps needs an Unsloth UI session."
         )
 
 

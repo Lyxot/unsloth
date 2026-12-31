@@ -280,7 +280,7 @@ async function picturePdf(
   const pen = canvas.getContext("2d");
   if (!pen)
     throw new Error(
-      "This browser cannot draw the PDF. Save it as Word instead.",
+      "Unsloth couldn't create the PDF. Save it as Word instead.",
     );
   const font = (size: number, bold: boolean) =>
     `${bold ? 600 : 400} ${size}px system-ui, sans-serif`;

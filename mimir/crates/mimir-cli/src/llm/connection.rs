@@ -229,7 +229,7 @@ impl Connection {
         }
         if self.provider_id() == crate::runtime::studio_local::PROVIDER {
             return Err(MimirError::Provider(
-                "This Studio local model is not available. Refresh models and try again.".into(),
+                "This local model is not available. Refresh models and try again.".into(),
             ));
         }
         let ConnectionModel::Native { resolved } = &self.model else {
@@ -447,7 +447,7 @@ pub fn connection_for_saved_model<SAuth: BuildHasher>(
     let registry = registry_for_session(session_config);
     if provider_id == crate::runtime::studio_local::PROVIDER {
         return Err(MimirError::Provider(
-            "Selected Studio local model is unavailable; refresh and explicitly retry.".into(),
+            "The selected local model is unavailable. Refresh and try again.".into(),
         ));
     }
     let auth = AuthStore::with_credentials(credentials);
@@ -474,7 +474,7 @@ pub async fn prepare_session_catalog<SAuth: BuildHasher>(
         .is_some()
     {
         return Err(MimirError::Provider(
-            "Plugins cannot provide the Studio local provider.".into(),
+            "Plugins cannot provide the Unsloth local provider.".into(),
         ));
     }
     let catalog = ModelProviderCatalog::scoped(runtime_catalog);
@@ -483,7 +483,7 @@ pub async fn prepare_session_catalog<SAuth: BuildHasher>(
     if let Some(provider) = registry.provider(crate::runtime::studio_local::PROVIDER) {
         studio
             .ok_or_else(|| {
-                MimirError::Provider("Studio local models are not available here.".into())
+                MimirError::Provider("Unsloth local models are not available here.".into())
             })?
             .authenticate_native(provider, &mut auth)
             .map_err(MimirError::Provider)?;
@@ -536,7 +536,7 @@ pub async fn prepare_session_catalog<SAuth: BuildHasher>(
         let factory = if provider_id == crate::runtime::studio_local::PROVIDER {
             studio
                 .ok_or_else(|| {
-                    MimirError::Provider("Studio local models are not available here.".into())
+                    MimirError::Provider("Unsloth local models are not available here.".into())
                 })?
                 .guard(
                     native,

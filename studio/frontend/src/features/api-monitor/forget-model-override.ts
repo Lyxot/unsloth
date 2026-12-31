@@ -20,7 +20,7 @@ export type ForgetModelOverrideDeps = {
 
 export const FORGET_MODEL_OVERRIDE_FAILED = "Failed to forget these settings";
 export const FORGET_MODEL_OVERRIDE_LOCAL_FAILED =
-  "Forgot these settings for the API, but this browser kept its own copy";
+  "Forgot these settings for the API, but a local copy remains on this device";
 
 function keysNoLongerHeld(
   listedKeys: readonly string[],

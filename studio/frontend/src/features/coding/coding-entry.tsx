@@ -59,7 +59,7 @@ export function CodingEntry() {
     <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
       <p role="status" className="max-w-md text-pretty">
         {status?.setup?.message ||
-          (checking ? "Checking Code setup…" : "Studio couldn't verify Code setup. Check your Studio installation.")}
+          (checking ? "Checking Code setup…" : "Couldn't verify Code setup. Check your Unsloth Studio installation.")}
       </p>
       {!checking && (
         <button

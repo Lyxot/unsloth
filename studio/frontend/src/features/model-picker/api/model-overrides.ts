@@ -623,7 +623,7 @@ export function syncModelOverride(
       );
       if (!forgetPerModelConfigsForOverrideKeys(stale, sent)) {
         console.warn(
-          "Forgot model settings on the server, but this browser kept its own copy.",
+          "Forgot model settings on the server, but a local copy remains on this device.",
         );
       }
     })

@@ -146,7 +146,7 @@ struct Inspected {
 
 impl StudioLocal {
     pub(crate) fn new(origin: &str, key: String, incarnation: String) -> Result<Self, String> {
-        let url = url::Url::parse(origin).map_err(|_| "Studio local origin is invalid.")?;
+        let url = url::Url::parse(origin).map_err(|_| "Local model origin is invalid.")?;
         let loopback = match url.host() {
             Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
             Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
@@ -164,7 +164,7 @@ impl StudioLocal {
             || uuid::Uuid::parse_str(&incarnation).is_err()
         {
             return Err(
-                "Studio local needs a loopback HTTP address, a key and a valid instance ID.".into(),
+                "Unsloth needs a loopback HTTP address, a key and a valid instance ID.".into(),
             );
         }
         let client = reqwest::Client::builder()
@@ -172,7 +172,7 @@ impl StudioLocal {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(TIMEOUT)
             .build()
-            .map_err(|_| "Studio local HTTP setup failed.")?;
+            .map_err(|_| "Local HTTP setup failed.")?;
         Ok(Self(Arc::new(Inner {
             origin: origin.trim_end_matches('/').into(),
             key,
@@ -190,16 +190,16 @@ impl StudioLocal {
             .bearer_auth(&self.0.key)
             .send()
             .await
-            .map_err(|_| "Studio local catalog is unavailable.")?;
+            .map_err(|_| "Local model catalog is unavailable.")?;
         if !response.status().is_success() {
             return Err(failure(response).await.message);
         }
         let catalog: Catalog = response
             .json()
             .await
-            .map_err(|_| "Studio local catalog is invalid.")?;
+            .map_err(|_| "Local model catalog is invalid.")?;
         if catalog.id != PROVIDER || catalog.name != "Studio local" {
-            return Err("Studio local catalog identity is invalid.".into());
+            return Err("Local model catalog identity is invalid.".into());
         }
         let models = native_models(catalog.models)?;
         let mut thinking = self.0.thinking.lock().expect("Studio thinking poisoned");
@@ -213,7 +213,7 @@ impl StudioLocal {
         drop(thinking);
         Ok(ProviderSpec {
             id: PROVIDER.into(),
-            name: "Studio local".into(),
+            name: "Unsloth local".into(),
             base_url: format!("{}/v1", self.0.origin),
             api_format: ApiFormat::OpenAiChatCompletions,
             credential_kind: CredentialKind::ApiKey,
@@ -255,7 +255,7 @@ impl StudioLocal {
             })
         {
             return Err(
-                "Studio local model settings cannot be changed in Mimir's model configuration."
+                "Unsloth local model settings cannot be changed in Mimir's model configuration."
                     .into(),
             );
         }
@@ -286,7 +286,7 @@ impl StudioLocal {
             .json(&body)
             .send()
             .await
-            .map_err(|_| "Studio did not respond. Try again.")?;
+            .map_err(|_| "Unsloth did not respond. Try again.")?;
         if !response.status().is_success() {
             return Err(failure(response).await);
         }
@@ -301,7 +301,7 @@ impl StudioLocal {
             .map_err(|error| error.message)?
             .json()
             .await
-            .map_err(|_| "Studio did not respond. Try again.".into())
+            .map_err(|_| "Unsloth did not respond. Try again.".into())
     }
     fn exact(operation: &Protection, inspection: &Inspected) -> bool {
         inspection.model_id.as_deref() == Some(&operation.model_id)
@@ -346,7 +346,7 @@ impl StudioLocal {
                     self.mark_protected(conversation);
                     return Ok(());
                 }
-                _ => "Studio local admission identity is invalid.".into(),
+                _ => "Local model admission identity is invalid.".into(),
             },
             Err(error) => error,
         };
@@ -450,7 +450,7 @@ impl StudioLocal {
             Ok(_) => {}
             Err(_) => {
                 if self.inspect(&operation).await?.state != "released" {
-                    return Err("Studio could not release the local model. Try again.".into());
+                    return Err("Unsloth could not release the local model. Try again.".into());
                 }
             }
         }
@@ -495,7 +495,7 @@ fn native_models(rows: Vec<CatalogModel>) -> Result<Vec<ModelSpec>, String> {
             || row.api_model.trim().is_empty()
             || models.iter().any(|model| model.id == row.id)
         {
-            return Err("Studio local catalog model identity is invalid.".into());
+            return Err("A local model has an invalid identity in the catalog.".into());
         }
         if (!reasoning.thinking && (reasoning.toggle || !reasoning.levels.is_empty()))
             || reasoning.levels.iter().any(|level| {
@@ -503,7 +503,7 @@ fn native_models(rows: Vec<CatalogModel>) -> Result<Vec<ModelSpec>, String> {
                     .contains(&level.as_str())
             })
         {
-            return Err("Studio local catalog reasoning controls are invalid.".into());
+            return Err("Local model catalog reasoning controls are invalid.".into());
         }
         let mut model = ModelSpec::new(row.id);
         model.name = Some(row.name);
@@ -542,10 +542,10 @@ async fn failure(response: reqwest::Response) -> StudioError {
                 .map(|message| message.chars().take(500).collect::<String>())
         });
     let message = match (status, detail) {
-        (401 | 403, _) => "Studio local authentication failed; reconnect Studio.".into(),
+        (401 | 403, _) => "Local authentication failed. Reconnect to Unsloth.".into(),
         (_, Some(detail)) => detail,
-        (409, None) => "Studio is busy with another task. Retry when it finishes.".into(),
-        (_, None) => "Studio local is unavailable; retry when serving is available.".into(),
+        (409, None) => "Unsloth is busy with another task. Retry when it finishes.".into(),
+        (_, None) => "Local models are unavailable. Try again when Unsloth is ready.".into(),
     };
     StudioError {
         busy: status == 409,
@@ -634,7 +634,7 @@ impl super::RuntimeHost {
         )
         .await
         .map_err(|_| {
-            "Selected Studio local model cannot be configured. Refresh models, then retry.".into()
+            "The selected local model cannot be configured. Refresh models, then retry.".into()
         })
     }
 

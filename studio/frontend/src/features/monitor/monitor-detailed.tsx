@@ -502,13 +502,13 @@ export function SystemSection({
   const processes = counters?.process?.processes ?? [];
   const facts = [
     {
-      label: "Studio uptime",
+      label: "Unsloth Studio uptime",
       value:
         startedAt != null && counters
           ? formatUptime(Math.max(0, counters.sampled_at - startedAt))
           : null,
     },
-    { label: "Studio", value: software?.studio },
+    { label: "Unsloth Studio", value: software?.studio },
     { label: UNSLOTH_LLAMA_CPP_NAME, value: software?.llama_cpp },
     { label: "NVIDIA driver", value: software?.nvidia_driver },
     { label: "CUDA", value: software?.cuda },

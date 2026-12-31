@@ -58,7 +58,7 @@ SESSION_HEADERS = {"Cache-Control": "no-store"}
 def require_local(request: Request):
     if not request_is_loopback(request) or remote_connector_active():
         raise HTTPException(
-            403, "Editor preview requires a local Studio connection with Remote Access off."
+            403, "Editor preview requires a local Unsloth connection with Remote Access off."
         )
 
 
@@ -101,7 +101,7 @@ async def preview_user(
 ) -> str:
     require_local(request)
     if via_key or anonymous:
-        raise HTTPException(403, "Sign in to Studio to open an editor preview.")
+        raise HTTPException(403, "Sign in to Unsloth to open an editor preview.")
     return subject
 
 
@@ -253,7 +253,7 @@ def paired(request: Request, editor: Editor, session_id: str) -> Preview:
     preview = sessions(request).get(session_id)
     if preview is not None and preview.hosted:
         if not hosted_previews_enabled() or not direct_editor_request(request):
-            raise HTTPException(403, "Pair the adapter on the Studio host.")
+            raise HTTPException(403, "Pair the adapter on the Unsloth host.")
     else:
         require_local(request)
     if preview is None or preview.editor != editor or not adapter_token_matches(request, preview):
@@ -326,7 +326,7 @@ async def create_hosted(
     user: str = Depends(hosted_preview_user),
 ):
     if not direct_editor_request(request):
-        raise HTTPException(403, "Start the editor session on the Studio host.")
+        raise HTTPException(403, "Start the editor session on the Unsloth host.")
     return create_session(request, editor, user, hosted = True)
 
 
@@ -500,7 +500,7 @@ async def download(editor: Editor, user: str = Depends(preview_user)):
         if entry.is_file() and "__pycache__" not in entry.parts
     ]
     if not files:
-        raise HTTPException(503, "This Studio build is missing the editor adapter.")
+        raise HTTPException(503, "This Unsloth build is missing the editor adapter.")
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for entry in files:
@@ -606,7 +606,7 @@ async def blender_exchange(request: Request, session_id: str):
     # Raw pixels travel over the authenticated loopback adapter connection.
     preview = paired(request, "blender", session_id)
     if not direct_editor_request(request):
-        raise HTTPException(403, "Send raw frames directly from the Studio host.")
+        raise HTTPException(403, "Send raw frames directly from the Unsloth host.")
     if request.headers.get("content-type") != RAW_BLENDER_TYPE:
         raise HTTPException(415, "Send a raw Blender viewport frame.")
     await store_frame(request, preview, raw_blender = True)
