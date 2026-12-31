@@ -29,7 +29,8 @@ import {
   type CodingProviderChoice,
   type SummaryTarget,
 } from "@/features/coding";
-import { codingSession } from "@/features/coding/shared-session";
+import { PERMISSION_MODE_OPTIONS } from "@/features/chat/permission-mode-select";
+import { codingMaintenance, codingSession } from "@/features/coding/shared-session";
 import { useT } from "@/i18n";
 import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
@@ -85,10 +86,60 @@ export function CodingModelsTab() {
       >
         <ProfileRows saving={saving} setSaving={setSaving} />
       </SettingsSection>
+      <ProjectPermissionDefaults />
       <SettingsSection title={t("settings.codingAgent.models.section")}>
         <SummaryModelRow key={attempt} catalog={catalog} retry={reload} saving={saving} setSaving={setSaving} />
       </SettingsSection>
     </div>
+  );
+}
+
+function ProjectPermissionDefaults() {
+  const t = useT();
+  const { projectPermissions, pending } = useSyncExternalStore(codingSession.subscribe, codingSession.getSnapshot);
+  const { status } = useSyncExternalStore(codingMaintenance.subscribe, codingMaintenance.getSnapshot);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void codingMaintenance.refresh();
+  }, []);
+  useEffect(() => {
+    if (status?.setup?.state === "checking") return codingMaintenance.poll({ ready: false });
+  }, [status?.setup?.state]);
+  const disabled = pending?.operation === "create";
+  const save = (change: Partial<typeof projectPermissions>) => {
+    setFailed(!codingSession.saveProjectPermissions(change));
+  };
+  const terminal = t("settings.codingAgent.permissions.terminal");
+  const edits = t("settings.codingAgent.permissions.edits");
+  return (
+    <SettingsSection
+      title={t("settings.codingAgent.permissions.title")}
+      description={t("settings.codingAgent.permissions.description")}
+    >
+      <SettingsRow label={terminal} description={t("settings.codingAgent.permissions.scope")}>
+        <Select
+          value={projectPermissions.terminalMode}
+          disabled={disabled || status?.terminal_permissions !== "available"}
+          onValueChange={(terminalMode) => {
+            if (terminalMode === "ask" || terminalMode === "auto" || terminalMode === "off") save({ terminalMode });
+          }}
+        >
+          <SelectTrigger aria-label={terminal} size="sm"><SelectValue /></SelectTrigger>
+          <SelectContent align="end">
+            {PERMISSION_MODE_OPTIONS.filter(({ value }) => value !== "full" &&
+              (value !== "off" || status?.terminal_sandbox || projectPermissions.terminalMode === "off"),
+            ).map(({ value, labelKey }) => (
+              <SelectItem key={value} value={value}>{t(labelKey)}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </SettingsRow>
+      <SettingsRow label={edits} description={t("settings.codingAgent.permissions.editsHint")}>
+        <Switch aria-label={edits} disabled={disabled} checked={projectPermissions.askBeforeEdits}
+          onCheckedChange={(askBeforeEdits) => save({ askBeforeEdits })} />
+      </SettingsRow>
+      {failed && <p role="alert" className="text-sm text-destructive">Could not save the defaults in this browser.</p>}
+    </SettingsSection>
   );
 }
 

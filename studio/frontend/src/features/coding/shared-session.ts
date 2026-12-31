@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import { toast } from "@/lib/toast";
+import { PERMISSIONS_KEY, type ProjectPermissions } from "./new-conversation-memory";
 import { useCodingAccess } from "@/features/auth/coding-access";
 import { useExternalProvidersStore } from "../chat/stores/external-providers-store";
 import { useChatPreferencesStore } from "../chat/stores/chat-preferences-store";
@@ -35,6 +37,20 @@ export const codingSession = createCodingSession(codingApi, {
     return confirmed.notice;
   },
 });
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key === PERMISSIONS_KEY) codingSession.refreshProjectPermissions();
+  });
+}
+
+export function rememberProjectPermissions(permissions: ProjectPermissions) {
+  if (codingSession.saveProjectPermissions(permissions)) {
+    toast.success("Saved permissions for new project chats in this browser.", { position: "bottom-center", duration: 2500 });
+  } else {
+    toast.error("Could not save the defaults. Check browser storage and try again.");
+  }
+}
 
 useCodingAccess.subscribe(({ enabled }, previous) => {
   if (previous.enabled && !enabled) {

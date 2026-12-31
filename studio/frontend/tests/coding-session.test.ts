@@ -532,6 +532,46 @@ test("unusable remembered values are ignored", () => {
   );
 });
 
+test("project permission defaults survive reload, apply before new goals and leave saved chats alone", async () => {
+  const stored = memory();
+  const changes: unknown[] = [];
+  const makeSession = () => createCodingSession(nativeApi(), {
+    memory: stored,
+    setInitialPermissions: async (_, change) => { changes.push(change); },
+  });
+  const first = makeSession();
+  const other = makeSession();
+  const landing = makeSession();
+  landing.selectProject("/one");
+  first.selectProject("/one");
+  first.selectDraftTerminalMode("ask");
+  assert.equal(first.saveProjectPermissions({ askBeforeEdits: true }), true);
+  assert.equal(first.getSnapshot().terminalMode, "ask");
+  first.saveProjectPermissions({ terminalMode: "ask" });
+  other.saveProjectPermissions({ askBeforeEdits: true });
+  assert.equal(other.getSnapshot().projectPermissions.terminalMode, "ask");
+  landing.refreshProjectPermissions();
+  await landing.startConversation();
+  assert.deepEqual(changes.pop(), { terminal: "ask", edits: "ask" });
+  const session = makeSession();
+  assert.equal(session.getSnapshot().terminalMode, "ask");
+  assert.equal(session.getSnapshot().askBeforeEdits, true);
+  session.selectDraftTerminalMode("full");
+  session.selectDraftEdits("allow");
+  session.selectProject("/two");
+  await session.startGoal({ objective: "Review", doneWhen: "", maxTurns: 2 });
+  assert.deepEqual(changes, [{ terminal: "ask", edits: "ask" }]);
+  await session.openConversation("saved");
+  session.saveProjectPermissions({ terminalMode: "off", askBeforeEdits: false });
+  assert.equal(changes.length, 1);
+  session.startNew();
+  assert.equal(session.getSnapshot().terminalMode, "off");
+  await session.startConversation();
+  assert.deepEqual(changes[1], { terminal: "off" });
+  stored.setItem("unsloth_coding_project_permissions", JSON.stringify({ terminalMode: "full", askBeforeEdits: false }));
+  assert.equal(makeSession().getSnapshot().terminalMode, "auto");
+});
+
 test("a project draft waits for its terminal mode before the first send", async () => {
   const changed = deferred<void>();
   const session = createCodingSession(nativeApi(), {

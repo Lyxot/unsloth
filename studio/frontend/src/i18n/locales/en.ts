@@ -2240,6 +2240,14 @@ export const en = {
       about: "About",
     },
     codingAgent: {
+      permissions: {
+        title: "Project permissions",
+        description: "Defaults for new project chats in this browser. Existing chats keep their own choices.",
+        terminal: "Terminal commands",
+        scope: "Code checks the sandbox available for each folder. Full access requires confirmation in the chat.",
+        edits: "Ask before edits",
+        editsHint: "Review each file change before Code writes it.",
+      },
       workspace: {
         title: "Workspace",
         description: "Choose how Code displays chats and starts new goals.",

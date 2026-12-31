@@ -236,7 +236,8 @@ export async function readFolderSandbox(path: string, signal: AbortSignal): Prom
   const query = new URLSearchParams({ path });
   const response = await codingRequest(`/projects/sandbox?${query}`, { signal, cache: "no-store" });
   const data: { sandboxed?: unknown } = await response.json();
-  return data.sandboxed !== false;
+  if (typeof data.sandboxed !== "boolean") throw new Error("Sandbox status unavailable.");
+  return data.sandboxed;
 }
 
 /** Best effort: null when the chat is not hosted or its checkout cannot be read. */

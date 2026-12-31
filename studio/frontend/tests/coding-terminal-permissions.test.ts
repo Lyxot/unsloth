@@ -211,12 +211,12 @@ test("a first read permits the plugin default, but surfaces an unseen temporary 
   await client.verifyBeforeSend();
 });
 
+let sandboxCheck = { folder: "/home/me/project", sandboxed: true as boolean | null };
 const { permissionsLabel, TerminalPermissionMenu } = loadWithStubs<typeof import("../src/features/coding/terminal-permission-pill.tsx")>(
   new URL("../src/features/coding/terminal-permission-pill.tsx", import.meta.url),
   {
     "react/jsx-runtime": stubJsxRuntime(),
-    // The folder Studio said it cannot sandbox is the only state that starts as null.
-    react: { useEffect() {}, useState: (initial: unknown) => [initial ?? "/home/me", () => {}] },
+    react: { useEffect() {}, useState: (initial: unknown) => [initial ?? sandboxCheck, () => {}] },
     "./api": {},
     "lucide-react": {},
     "@/i18n": { translate: (key: string) => key, useT: () => (key: string) => key },
@@ -241,7 +241,7 @@ test("without terminal commands the permissions menu still offers edit approval"
 
 test("without a sandbox the menu offers no mode that depends on one", () => {
   const menu = (mode: PermissionMode, sandboxed?: boolean) => JSON.stringify(
-    TerminalPermissionMenu({ mode, sandboxed, onChange() {} }),
+    TerminalPermissionMenu({ mode, sandboxed, folder: "/home/me/project", onChange() {} }),
   );
   assert.match(menu("auto"), /mode:off.*outside the sandbox/);
   assert.doesNotMatch(menu("auto", false), /mode:off|sandbox/);
@@ -255,8 +255,14 @@ test("a folder the sandbox cannot hold names the two commands that run without a
   const menu = (folder: string, sandboxed = true) => JSON.stringify(
     TerminalPermissionMenu({ mode: "auto", sandboxed, folder, onChange() {} }),
   );
+  assert.match(menu("/home/me"), /Checking sandbox/);
+  assert.doesNotMatch(menu("/home/me"), /Project sandbox|mode:off/);
+  sandboxCheck = { folder: "/home/me", sandboxed: null };
+  assert.match(menu("/home/me"), /Sandbox unknown/);
+  sandboxCheck = { folder: "/home/me", sandboxed: false };
   assert.match(menu("/home/me"), /mode:auto.*Ask except for pwd and ls, since this folder can't be sandboxed/);
   assert.doesNotMatch(menu("/home/me"), /mode:off|look risky|outside the sandbox/);
+  sandboxCheck = { folder: "/home/me/project", sandboxed: true };
   assert.match(menu("/home/me/project"), /look risky.*mode:off/);
   // Windows and macOS have no sandbox to miss.
   assert.doesNotMatch(menu("/home/me", false), /can't be sandboxed/);

@@ -17,6 +17,9 @@ import {
   MODEL_KEY,
   type Memory,
   PROJECT_KEY,
+  PERMISSIONS_KEY,
+  type ProjectPermissions,
+  isProjectPermissions,
   browserMemory,
   isProject,
   isSelection,
@@ -63,6 +66,7 @@ export interface CodingSessionState {
   selection: CodingConfigurationChange | null;
   preferredModel: CodingSelection | null;
   /** The draft choices are applied to the created chat before its first turn. */
+  projectPermissions: ProjectPermissions;
   terminalMode: PermissionMode;
   askBeforeEdits: boolean;
   /** The just-created conversation sends the carried draft once it can. */
@@ -144,6 +148,12 @@ export function createCodingSession(
       selection: preferredModel ?? recall(memory, MODEL_KEY, isSelection),
     };
   };
+  const permissionDefaults = () => {
+    const saved = recall(memory, PERMISSIONS_KEY, isProjectPermissions);
+    const terminalMode = saved?.terminalMode ?? "auto";
+    const askBeforeEdits = saved?.askBeforeEdits ?? false;
+    return { projectPermissions: { terminalMode, askBeforeEdits }, terminalMode, askBeforeEdits };
+  };
   const initialState = (): CodingSessionState => ({
     conversations: [],
     active: null,
@@ -160,11 +170,22 @@ export function createCodingSession(
     ...modelDefaults(),
     autoSend: false,
     carriedGoal: null,
-    terminalMode: "auto",
-    askBeforeEdits: false,
+    ...permissionDefaults(),
     provisionalTitles: {},
   });
   let state = initialState();
+  function applyDefaults(projectPermissions: ProjectPermissions, change: Partial<ProjectPermissions> = {}) {
+    const prior = state.projectPermissions;
+    update({
+      projectPermissions,
+      ...(!state.active && state.pending?.operation !== "create" ? {
+        terminalMode: change.terminalMode ?? (state.terminalMode === prior.terminalMode
+          ? projectPermissions.terminalMode : state.terminalMode),
+        askBeforeEdits: change.askBeforeEdits ?? (state.askBeforeEdits === prior.askBeforeEdits
+          ? projectPermissions.askBeforeEdits : state.askBeforeEdits),
+      } : {}),
+    });
+  }
   const listeners = new Set<() => void>();
   let historyRevision = 0;
   let navigation = 0;
@@ -290,8 +311,7 @@ export function createCodingSession(
       draft: switchDraft(landingKey(project)),
       autoSend: false,
       carriedGoal: null,
-      terminalMode: "auto",
-      askBeforeEdits: false,
+      ...permissionDefaults(),
       project,
     });
     return true;
@@ -607,8 +627,9 @@ export function createCodingSession(
       null,
       {
         target,
-        terminalMode: !state.active && state.project ? state.terminalMode : "auto",
-        askBeforeEdits: Boolean(!state.active && state.project && state.askBeforeEdits),
+        ...(cwd && (!state.active && state.project === cwd
+          ? { terminalMode: state.terminalMode, askBeforeEdits: state.askBeforeEdits }
+          : permissionDefaults().projectPermissions)),
         ...extra,
       },
     );
@@ -655,6 +676,23 @@ export function createCodingSession(
     /** A blank landing at once: a pending open is abandoned, never awaited.
      * A pending create is never withdrawn (false): it opens what it created. */
     startNew: () => startNew(true),
+    refreshProjectPermissions() {
+      const { projectPermissions } = permissionDefaults();
+      applyDefaults(projectPermissions);
+    },
+    saveProjectPermissions(change: Partial<ProjectPermissions>) {
+      if (state.pending?.operation === "create") return false;
+      const projectPermissions = { ...permissionDefaults().projectPermissions, ...change };
+      if (!isProjectPermissions(projectPermissions)) return false;
+      try {
+        if (!memory) return false;
+        memory.setItem(PERMISSIONS_KEY, JSON.stringify(projectPermissions));
+      } catch {
+        return false;
+      }
+      applyDefaults(projectPermissions, change);
+      return true;
+    },
     selectDraftTerminalMode(mode: PermissionMode) {
       if (state.project && !state.active && !state.pending) update({ terminalMode: mode });
     },
@@ -671,8 +709,7 @@ export function createCodingSession(
           ? { draft: switchDraft(landingKey(cwd)) }
           : {}),
         openingError: null,
-        terminalMode: cwd === state.project ? state.terminalMode : "auto",
-        askBeforeEdits: cwd === state.project && state.askBeforeEdits,
+        ...(cwd === state.project ? {} : permissionDefaults()),
       });
     },
     setPreferredModel(preferredModel: CodingSelection | null) {

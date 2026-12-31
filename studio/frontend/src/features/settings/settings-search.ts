@@ -369,6 +369,8 @@ export const SETTINGS_SEARCH_INDEX: Record<SettingsTab, TranslationKey[]> = {
     "settings.codingAgent.profile.title", "settings.codingAgent.profile.subagents",
     "settings.codingAgent.profile.limit", "settings.codingAgent.profile.webTools",
     "settings.codingAgent.profile.provider",
+    "settings.codingAgent.permissions.title", "settings.codingAgent.permissions.terminal",
+    "settings.codingAgent.permissions.edits",
   ],
   "coding-workspace": [
     "settings.codingAgent.profile.autoOpen", "settings.codingAgent.workspace.pin",
