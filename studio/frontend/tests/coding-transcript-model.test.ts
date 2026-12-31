@@ -866,6 +866,13 @@ test("accepted input is a transient user presentation until its native row arriv
   assert.equal(pendingUserMessage({ ...state, acceptedSubmission: null }), null);
   const native: CodingRow = { id: "native-user", kind: "user", request_id: "request-pending", text: "hi" };
   assert.equal(pendingUserMessage({ ...state, rows: [native] }), null);
+  const saved = { ...native, request_id: null };
+  assert.ok(pendingUserMessage({ ...state, rows: [saved, { ...native, kind: "notice" }] }));
+  for (const kind of ["assistant", "reasoning", "tool"] as const) {
+    const reply = { id: "active", kind, request_id: acceptedSubmission.requestId };
+    assert.equal(pendingUserMessage({ ...state, rows: [saved, reply] }), null);
+    assert.ok(pendingUserMessage({ ...state, rows: [saved, { ...reply, request_id: "earlier" }] }));
+  }
   const sending = { ...state, acceptedSubmission: null, uncertainSubmission: acceptedSubmission.input };
   assert.deepEqual(pendingUserMessage(sending), pendingUserMessage(state));
   assert.equal(pendingUserMessage({ ...sending, uncertainSubmission: { ...acceptedSubmission.input, delivery: "queue" } }), null);

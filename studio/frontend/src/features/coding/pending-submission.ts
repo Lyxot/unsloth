@@ -9,6 +9,15 @@ import {
 } from "../../lib/account-transition.ts";
 import { sha256Hex } from "../chat/utils/chat-attachment-events.ts";
 import type { CodingImage, CodingInput } from "./input.ts";
+import type { CodingRow } from "./run-types.ts";
+
+// A checkpoint can save the user row without its live request ID before we reconnect.
+export function hasPromptActivity(rows: readonly CodingRow[], requestId: string) {
+  return rows.some((row) =>
+    row.request_id === requestId &&
+    (row.kind === "user" || row.kind === "assistant" || row.kind === "reasoning" || row.kind === "tool"),
+  );
+}
 
 /** Digest of one exact image payload, so a retry can prove it resends the original. */
 export interface ImageManifestEntry {
