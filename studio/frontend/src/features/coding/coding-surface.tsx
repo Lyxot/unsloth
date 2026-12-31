@@ -182,7 +182,7 @@ function StatusNotices({
           {state.planControlError}
         </p>
       )}
-      <CodingRecoveryControls state={state} run={run} />
+      <CodingRecoveryControls state={state} run={run} canAct={canAct} />
       {(state.reconcilingAction || state.retryStop) && (
         <output
           className={`${notice} block`}

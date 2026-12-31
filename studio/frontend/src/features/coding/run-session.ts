@@ -257,6 +257,9 @@ export function createCodingRun(
   const notifications = createViewNotifications();
   const update = (patch: Partial<CodingRunState>, deferred = false) => {
     state = { ...state, ...patch };
+    if (patch.native && state.continuationRequested &&
+        patch.native.requests.at(-1)?.id !== state.continuationRequested)
+      state.continuationRequested = null;
     notifications.notify(deferred);
   };
   const terminal = createTerminalPermissions(id, api, (terminalPermissions) => {
@@ -2269,20 +2272,12 @@ export function codingCanContinue(state: CodingRunState | null): boolean {
   return Boolean(
     state &&
       request &&
-      state.connection === "connected" &&
+      !codingSendBlockedReason(state) &&
+      !state.acceptedSubmission &&
       !state.native?.active_request &&
-      !state.native?.user_requests.length &&
       !state.native?.requests.some(
         (item) => item.status === "queued" || item.status === "running",
       ) &&
-      !state.submitting &&
-      !state.goalChanging &&
-      !state.reconcilingGoal &&
-      !state.planControl &&
-      !state.stopping &&
-      !state.reconcilingAction &&
-      !state.uncertainSubmission &&
-      !state.storageError &&
       state.continuationRequested !== request.id,
   );
 }

@@ -2827,6 +2827,44 @@ test("restored interrupted request preserves unavailable model identity and only
     "late native state does not permit a duplicate continuation",
   );
   assert.equal(h.run.getSnapshot().rows[0].text, "Partial saved work");
+  await h.event({ type: "state", state: interrupted });
+  assert.equal(h.run.getSnapshot().continuationRequested, "original-accepted");
+  assert.equal(codingCanContinue(h.run.getSnapshot()), false);
+  const finished = native("request");
+  finished.active_request = null;
+  finished.requests[0].status = "completed";
+  await h.event({ type: "state", state: finished });
+  assert.equal(h.run.getSnapshot().continuationRequested, null);
+  h.run.detach();
+});
+
+test("Continue waits for send readiness and can retry after a definite rejection", async () => {
+  const h = harness();
+  const interrupted = native();
+  interrupted.requests = [{ id: "old", status: "interrupted", submission_key: "old-key" }];
+  await h.start(interrupted);
+  const ready = h.run.getSnapshot();
+  assert.equal(codingCanContinue({ ...ready, configuring: true }), false);
+  assert.equal(codingCanContinue({ ...ready, commandBusy: true }), false);
+  h.setSubmitError(Object.assign(new Error("Rejected"), { admissionRejected: true }));
+  await h.run.continueInterruptedWork();
+  assert.equal(codingCanContinue(h.run.getSnapshot()), true);
+  h.run.detach();
+});
+
+test("Continue stays locked when retry is accepted before the native state changes", async () => {
+  const h = harness();
+  const interrupted = native();
+  interrupted.requests = [{ id: "old", status: "interrupted", submission_key: "old-key" }];
+  await h.start(interrupted);
+  h.setSubmitError(new Error("Lost response"));
+  await h.run.continueInterruptedWork();
+  assert.equal(codingCanContinue(h.run.getSnapshot()), false);
+  h.setSubmitError(null);
+  await h.run.retrySubmission();
+  assert.equal(h.run.getSnapshot().uncertainSubmission, null);
+  await h.run.continueInterruptedWork();
+  assert.equal(h.submissions.length, 2);
   h.run.detach();
 });
 

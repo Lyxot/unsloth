@@ -363,7 +363,7 @@ test("rendered interrupted control never auto-submits and explicit click is disa
       continued++;
     },
   };
-  const rendered = recovery.CodingRecoveryControls({ state, run: actionRun });
+  const rendered = recovery.CodingRecoveryControls({ canAct: true, state, run: actionRun });
   assert.equal(continued, 0);
   const button = nodes(rendered).find(
     (node) => node.props["data-testid"] === "coding-continue-interrupted",
@@ -377,12 +377,27 @@ test("rendered interrupted control never auto-submits and explicit click is disa
   );
   assert.match(String(button.props.title), /new message.*review/);
   assert.match(text(rendered), /didn't finish/);
+  const unavailable = recovery.CodingRecoveryControls({ state, run: actionRun, canAct: false });
+  const disabled = nodes(unavailable).find(
+    (node) => node.props["data-testid"] === "coding-continue-interrupted",
+  )!;
+  assert.equal(disabled.props["aria-disabled"], true);
+  (disabled.props.onClick as () => void)();
+  assert.equal(continued, 0);
+  const continuing = { ...state, continuationRequested: "interrupted" };
+  assert.match(text(recovery.CodingRecoveryControls({ canAct: true, state: continuing, run })), /Continuing/);
+  assert.equal(recovery.CodingRecoveryControls({
+    canAct: true,
+    state: { ...continuing, native: { ...state.native, requests: [] } },
+    run,
+  }), null);
   (button.props.onClick as () => void)();
   assert.equal(continued, 1);
   assert.equal(codingCanContinue({ ...state, goalChanging: "pause" }), false);
   assert.equal(codingCanContinue({ ...state, reconcilingGoal: "pause" }), false);
   assert.equal(codingCanContinue({ ...state, planControl: { kind: "mode", mode: "build" } }), false);
   const uncertain = recovery.CodingRecoveryControls({
+    canAct: true,
     state: {
       ...state,
       uncertainSubmission: { key: "pending", text: "uncertain" },
@@ -406,6 +421,7 @@ test("rendered interrupted control never auto-submits and explicit click is disa
   );
   assert.equal(
     recovery.CodingRecoveryControls({
+      canAct: true,
       state: {
         ...state,
         native: {
