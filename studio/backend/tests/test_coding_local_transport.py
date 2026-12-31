@@ -10,7 +10,7 @@ from fastapi import Request
 
 from auth import storage
 from core.coding_local_models import CodingLocalServing
-from core.coding_runtime import CodingRuntime, CodingRuntimeError
+from core.coding_runtime import CodingRuntime, CodingRuntimeError, _studio_origin
 from .coding_component_fixtures import catalog, development_bundle
 from .test_coding import coding_app
 
@@ -172,6 +172,24 @@ async def test_host_origin_is_socket_not_browser_host_and_key_is_revoked(coding_
     assert storage.validate_api_key(key) == "unsloth"
     await runtime.close()
     assert storage.validate_api_key(key) is None
+
+
+@pytest.mark.parametrize(
+    "host, private_port, expected",
+    [
+        ("127.0.0.1", None, "127.0.0.1:8800"),
+        ("::1", None, "[::1]:8800"),
+        ("::1", 8802, "127.0.0.1:8802"),
+    ],
+)
+def test_coding_uses_primary_http_listener(monkeypatch, host, private_port, expected):
+    monkeypatch.delenv("UNSLOTH_MIMIR_STUDIO_URL", raising = False)
+    state = SimpleNamespace(
+        server_port = 8800, server_request_host = host, loopback_http_port = private_port
+    )
+    for server in (("192.168.1.2", 8801), (host, 8800)):
+        request = Request(dict(type = "http", server = server, app = SimpleNamespace(state = state)))
+        assert _studio_origin(request) == f"http://{expected}"
 
 
 @pytest.mark.asyncio

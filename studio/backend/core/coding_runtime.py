@@ -91,13 +91,23 @@ def _studio_origin(request) -> str | None:
 
     origin = os.environ.get("UNSLOTH_MIMIR_STUDIO_URL")
     if not origin:
+        from utils.host_policy import dial_host
+        from utils.studio_tls import loopback_http_port
+
         server = request.scope.get("server")
         if not server:
             return
-        port = server[1]
+        # A separate LAN listener's port need not be listening on loopback.
+        state = getattr(request.scope.get("app"), "state", None)
+        private_port = loopback_http_port(state)
+        port = private_port or getattr(state, "server_port", None) or server[1]
         if not isinstance(port, int) or not 1 <= port <= 65535:
             return
-        origin = f"http://127.0.0.1:{port}"
+        host = "127.0.0.1"
+        primary = getattr(state, "server_request_host", None)
+        if not private_port and primary and ipaddress.ip_address(primary).is_loopback:
+            host = dial_host(primary)
+        origin = f"http://{host}:{port}"
 
     try:
         parsed = urlsplit(origin)
