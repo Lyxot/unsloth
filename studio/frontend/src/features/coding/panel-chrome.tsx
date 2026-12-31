@@ -52,8 +52,6 @@ import { projectName } from "./project-name";
 import type { CodingRun, CodingRunState } from "./run-session";
 import { canCompact, compactAction } from "./status-card";
 import { todoCounts } from "./todos";
-import { MemoryButton, PersonalMemory } from "./personal-memory";
-import type { CodingInputDraft } from "./input";
 import { toContextUsage, todoList } from "./workspace-model";
 
 const NO_RUN = () => () => {};
@@ -109,10 +107,10 @@ export function CodingPanelToggle() {
 }
 
 /** Context used of the model's window, as the chat header shows it. */
-export function CodingContextUsage({ run, draft }: { run: CodingRun | null; draft: CodingInputDraft | null }) {
+export function CodingContextUsage({ run }: { run: CodingRun | null }) {
   const state = useRunState(run);
   const usage = toContextUsage(state?.native?.usage);
-  if (!usage || !state || !run) return draft ? <MemoryButton draft={draft} /> : null;
+  if (!usage || !state || !run) return null;
   return (
     <ContextUsageBar
       used={usage.used}
@@ -125,7 +123,7 @@ export function CodingContextUsage({ run, draft }: { run: CodingRun | null; draf
         ? "From the previous request. Waiting for a fresh count."
         : "Includes an estimate of messages and tool results since the last count."}
       renderPanel={(renderUsage) => (
-        <CodingContextPanel draft={draft} run={run} state={state} renderUsage={renderUsage} />
+        <CodingContextPanel run={run} state={state} renderUsage={renderUsage} />
       )}
     />
   );
@@ -161,8 +159,7 @@ function localBreakdown(state: CodingRunState): ContextSummaryData | undefined {
   return { used, capacity: usage.window, segments };
 }
 
-function CodingContextPanel({ run, state, renderUsage, draft }: {
-  draft: CodingInputDraft | null;
+function CodingContextPanel({ run, state, renderUsage }: {
   run: CodingRun; state: CodingRunState; renderUsage: RenderContextUsage;
 }) {
   const discover = canCompact(state) && !state.commands && !state.commandError;
@@ -207,7 +204,6 @@ function CodingContextPanel({ run, state, renderUsage, draft }: {
             <p className="grow text-ui-12 text-muted-foreground">Code compacts automatically to make room for replies.</p>
             {compact && <Button size="sm" variant="secondary" className="rounded-full" onClick={compact}>Compact</Button>}
           </div>
-          {draft && <PersonalMemory draft={draft} />}
         </>
       }
     />

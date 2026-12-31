@@ -101,7 +101,6 @@ export function CodingPage() {
     (run: CodingRun | null) => setOpened({ key: conversationKey, run }),
     [conversationKey],
   );
-  const [editableDraft, setEditableDraft] = useState<typeof state.draft | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
   const [settingsPanelHost, setSettingsPanelHost] =
     useState<HTMLDivElement | null>(null);
@@ -207,10 +206,7 @@ export function CodingPage() {
                 />
               )}
               <div className="ml-auto flex shrink-0 items-center gap-1.5 self-stretch">
-                <CodingContextUsage
-                  run={run}
-                  draft={!state.pending && !state.autoSend && editableDraft === state.draft ? editableDraft : null}
-                />
+                <CodingContextUsage run={run} />
                 <CodingSummary />
                 <div
                   ref={setSettingsTriggerHost}
@@ -246,7 +242,6 @@ export function CodingPage() {
               )}
               <CodingSurface
                 onRun={registerRun}
-                onEditableDraft={setEditableDraft}
                 key={`${state.active?.id ?? "unopened"}:${state.openingGeneration}`}
                 conversationId={state.active?.id ?? null}
                 conversationGeneration={state.active?.runtime_generation}
