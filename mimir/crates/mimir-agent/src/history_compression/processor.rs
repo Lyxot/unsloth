@@ -320,12 +320,13 @@ enum PreparedCandidate {
 
 /// Manual compression bypasses the floor: the user explicitly requested the rewrite.
 fn terminal_candidate(
-    prepared: PreparedCheckpoint,
+    mut prepared: PreparedCheckpoint,
     current: &Arc<SessionProjectionSnapshot>,
     trigger: SessionCompactionTrigger,
     context_window: u64,
 ) -> PreparedCandidate {
     if trigger == SessionCompactionTrigger::Automatic {
+        prepared.facts.budget_divisor = checkpoint_budget_divisor(context_window);
         let calls = counts_calls(context_window, ActiveCut::Proactive);
         let candidate_chars = message_chars(
             std::iter::once(Message::user(
@@ -448,8 +449,11 @@ async fn prepare_active_checkpoint<'a>(
     let mut raw_cut = active_tool_round_cut(raw_entries, true, keep_rounds)
         .filter(|cut| clears_floor(Some(*cut)))
         .or_else(|| active_tool_round_cut(raw_entries, false, keep_rounds));
-    if raw_cut.is_none() && cut != ActiveCut::Proactive && carried_rounds.is_empty() {
-        raw_cut = completed_text_cut(raw_entries);
+    if cut != ActiveCut::Proactive {
+        let after_tools = raw_cut.map_or(0, |cut| cut + 1);
+        if let Some(answer) = completed_text_cut(&raw_entries[after_tools..]) {
+            raw_cut = Some(after_tools + answer);
+        }
     }
     let raw_kept = raw_cut.map_or(0, |cut| cut.saturating_add(1));
     let carried_request = carried[finished..].iter().any(is_primary_request);
@@ -5180,6 +5184,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn automatic_terminal_checkpoints_fit_small_windows() {
+        let batch = |index| format!("Batch {index}{}", " detail".repeat(450));
+        let mut entries = Vec::new();
+        for index in 0..6 {
+            entries.push(projected_message(
+                &format!("q{index}"),
+                Message::user(batch(index)),
+            ));
+            entries.push(projected_message(
+                &format!("a{index}"),
+                Message::assistant("ok"),
+            ));
+        }
+        let snapshot = active_snapshot("terminal", entries);
+        for trigger in [
+            SessionCompactionTrigger::Automatic,
+            SessionCompactionTrigger::Manual,
+        ] {
+            let prepared = prepare_checkpoint(
+                Arc::clone(&snapshot),
+                Duration::ZERO,
+                TerminalRun {
+                    status: RunLifecycleStatus::Completed,
+                    source_boundary: "a5".into(),
+                    observation_messages: vec![Message::assistant("ok")],
+                },
+                None,
+                &test_cancellation(),
+                12_288,
+            )
+            .await
+            .unwrap();
+            let PreparedCandidate::Ready(prepared) =
+                terminal_candidate(prepared, &snapshot, trigger, 12_288)
+            else {
+                panic!("expected a reducing checkpoint");
+            };
+            let text = prepared.facts.render(trigger);
+            assert!(text.contains("Batch 0") && text.contains(&batch(5)));
+            assert_eq!(
+                text.contains(&batch(0)),
+                trigger == SessionCompactionTrigger::Manual
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn active_checkpoint_savings_floor_gates_proactive_cuts() {
         // Cutting one of two large rounds keeps the other, so projected savings stay below the floor.
         let mut entries = Vec::new();
@@ -6097,6 +6148,76 @@ mod tests {
         assert!(prepare(6, ActiveCut::Proactive).await.is_some());
         let refused = prepare(0, ActiveCut::Refused).await.unwrap();
         assert_eq!(refused.kind, CheckpointKind::Completed);
+    }
+
+    #[tokio::test]
+    async fn pressure_folds_completed_text_after_a_tool_round() {
+        let mut answer = Message::assistant("done");
+        if let Message::Assistant(reply) = &mut answer {
+            reply.stop_reason = Some(StopReason::EndTurn);
+        }
+        let entries = vec![
+            projected_message("start", Message::user("find the label")),
+            projected_message("call", tool_call_message("find", "read_file")),
+            projected_message(
+                "result",
+                Message::tool_result("find", "read_file", "oak", false),
+            ),
+            projected_message("found", answer.clone()),
+            projected_message("batch", Message::user("batch ".repeat(2400))),
+            projected_message("answer", answer),
+            projected_message("next", Message::user("check the label")),
+            projected_message(
+                "update",
+                Message::user("<issue_update>keep it</issue_update>"),
+            ),
+            projected_message("waiting", tool_call_message("more", "read_file")),
+        ];
+        let prior = active_snapshot("prior", entries[..4].to_vec());
+        let completed = prepare_checkpoint(
+            Arc::clone(&prior),
+            Duration::ZERO,
+            TerminalRun {
+                status: RunLifecycleStatus::Completed,
+                source_boundary: "found".into(),
+                observation_messages: prior.model_messages[1..].to_vec(),
+            },
+            None,
+            &test_cancellation(),
+            12_288,
+        )
+        .await
+        .unwrap();
+        let mut carried = active_checkpoint_entries(completed);
+        carried.extend_from_slice(&entries[4..]);
+        let mut carried = Arc::try_unwrap(active_snapshot("carried", carried)).unwrap();
+        carried.latest_compaction = Some(mimir_memory::ProjectedCompaction {
+            entry_id: "checkpoint-1".into(),
+            compaction: SessionCompaction {
+                trigger: SessionCompactionTrigger::Automatic,
+                source_revision: prior.revision(),
+                source_boundary: "found".into(),
+                usage: Usage::default(),
+                messages: carried.model_messages[..4].to_vec(),
+            },
+        });
+        for snapshot in [active_snapshot("mixed", entries), Arc::new(carried)] {
+            for cut in [ActiveCut::Pressed, ActiveCut::Refused] {
+                let prepared = prepare_active_checkpoint(
+                    Arc::clone(&snapshot),
+                    None,
+                    &test_cancellation(),
+                    None,
+                    cut,
+                    12_288,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert_eq!(prepared.source_boundary, "answer");
+                assert_eq!(prepared.observation_messages, snapshot.model_messages[6..]);
+            }
+        }
     }
 
     #[tokio::test]
