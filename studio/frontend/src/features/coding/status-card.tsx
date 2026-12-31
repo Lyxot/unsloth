@@ -36,7 +36,7 @@ import { CommitMenu } from "./commit-box";
 import { duration, shortDuration, tokenCount } from "./format";
 import { pausedGoalLabel } from "./goal";
 import { useCodingPanel } from "./panel-controller";
-import type { CodingRun, CodingRunState } from "./run-session";
+import { type CodingRun, type CodingRunState, codingModeControlReason, codingRunCompletion } from "./run-session";
 import {
   BackgroundSection,
   type BackgroundView,
@@ -239,6 +239,7 @@ function CollapseButton({ onCollapse }: { onCollapse: () => void }) {
 // Collapsed pill
 
 interface PillProps {
+  compact: (() => void) | null;
   view: CodingWorkspaceView;
   state: CodingRunState;
   onExpand: () => void;
@@ -409,6 +410,7 @@ function TasksSegment({
 }
 
 function StatusPill({
+  compact,
   view,
   state,
   onExpand,
@@ -532,6 +534,9 @@ function StatusPill({
           <BranchSegment key="branch" branch={pill.branch} counts={true} />,
         );
       break;
+  }
+  if (compact) {
+    divided("compact", <PillButton key="compact" variant="secondary" size="sm" onClick={compact}>Compact</PillButton>);
   }
   if (!segments.length && !view.context) return null;
   const amber = pill.kind === "waiting" || pill.kind === "goal_blocked";
@@ -738,21 +743,27 @@ function ContextRing({ percent, high }: { percent: number; high: boolean }) {
   );
 }
 
-/** The native compaction command, when it can run right now. */
-function compactCommand(state: CodingRunState): string | null {
+export function canCompact(state: CodingRunState) {
+  const native = state.native;
+  if (!native || codingModeControlReason(state) || native.user_requests.length ||
+      native.active_request || native.compression?.status === "running" ||
+      native.action_disabled_reason === "busy" ||
+      native.requests.some((row) => row.status === "queued" || row.status === "running")) return false;
+  const result = state.commandOutcome;
+  // HTTP admission can precede the native busy event.
+  if (result?.outcome === "submitted" && state.completion?.request_id !== result.request_id &&
+      native.compression?.request_id !== result.request_id &&
+      !native.requests.some((row) => row.id === result.request_id)) return false;
+  return true;
+}
+
+export function compactAction(run: CodingRun, state: CodingRunState) {
   const command = state.commands?.find((item) =>
-    [item.name, ...item.aliases].includes("compact"),
+    item.name === "compact" || item.aliases.includes("compact"),
   );
-  if (
-    !command ||
-    state.connection !== "connected" ||
-    state.commandBusy ||
-    state.uncertainCommand ||
-    state.native?.compression?.status === "running" ||
-    (command.availability === "idle-only" && state.native?.active_request)
-  )
-    return null;
-  return command.name;
+  return command && canCompact(state)
+    ? () => void run.executeCommand(command.name).catch(() => {})
+    : null;
 }
 
 /** The running turn's time so far, ticking each second. */
@@ -775,7 +786,6 @@ function ContextFooter({
   /** While the turn runs: its output speed, else its time so far. */
   timing: TurnTiming | null;
 }) {
-  const offerCompact = context.high && compact;
   return (
     <div
       data-testid="coding-context-usage"
@@ -796,7 +806,7 @@ function ContextFooter({
         </span>
         {` · ${tokenCount(context.used)} / ${tokenCount(context.window)}`}
       </span>
-      {offerCompact ? (
+      {compact ? (
         <PillButton
           variant="secondary"
           size="sm"
@@ -1206,9 +1216,17 @@ export function StatusCardView({
     focusAfterToggle.current = false;
     button.focus({ preventScroll: true });
   };
+  const needed = canCompact(state) &&
+    (view.context?.high || codingRunCompletion(state)?.stop_reason === "context_overflow");
+  const discover = needed && !state.commands;
+  useEffect(() => {
+    if (discover && !run?.getSnapshot().commandError) void run?.discoverCommands();
+  }, [run, discover]);
+  const compact = needed && run ? compactAction(run, state) : null;
   if (!pinned)
     return (
       <StatusPill
+        compact={compact}
         view={view}
         state={state}
         onExpand={toggle}
@@ -1218,11 +1236,6 @@ export function StatusCardView({
     );
   const collapse = toggle;
   const { pill } = view;
-  const compactName = compactCommand(state);
-  const compact =
-    compactName && run
-      ? () => void run.executeCommand(compactName).catch(() => {})
-      : null;
   let body: ReactNode;
   if (pill.kind === "waiting" || pill.kind === "goal_blocked")
     body = (
@@ -1273,9 +1286,14 @@ export function StatusCardView({
       )}
     >
       {body}
+      {!view.context && compact && (
+        <div className="flex items-center justify-between bg-wash-2 px-3 py-2 text-ui-12">
+          Context limit reached
+          <PillButton variant="secondary" size="sm" onClick={compact}>Compact</PillButton>
+        </div>
+      )}
       {view.context &&
-        pill.kind !== "waiting" &&
-        pill.kind !== "goal_blocked" && (
+        (compact || (pill.kind !== "waiting" && pill.kind !== "goal_blocked")) && (
           <ContextFooter
             context={view.context}
             compact={compact}

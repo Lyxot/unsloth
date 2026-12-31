@@ -732,7 +732,7 @@ export function toContextUsage(
     used,
     window,
     percent,
-    estimated: !usage?.prompt_tokens?.provider_confirmed,
+    estimated: Boolean(usage?.stale || !usage?.prompt_tokens?.provider_confirmed || usage.prompt_tokens.estimated_tail_tokens),
     high: percent >= HIGH_CONTEXT_PERCENT,
   };
 }

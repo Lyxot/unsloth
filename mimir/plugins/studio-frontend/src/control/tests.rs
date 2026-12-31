@@ -84,7 +84,7 @@ fn numeric_usage_preserves_confirmed_estimated_and_omits_provider_data() {
     assert_eq!(diagnostics.usage()["prompt_tokens"], Value::Null);
     let value: observed::ContextSnapshot = serde_json::from_value(json!({"turn":1,"message_count":4,"used_prompt_tokens":100,"confirmed_prompt_tokens":90,"estimated_tail_tokens":10,"provider_confirmed":true,"system_prompt_tokens":20,"tool_definitions_tokens":30,"conversation_history_tokens":40,"tool_results_tokens":5,"attachments_tokens":5,"context_window":1000,"tool_result_chars":20,"tool_results_by_tool":[{"tool_name":"PRIVATE","count":1,"chars":20}]})).unwrap();
     assert!(diagnostics.event(
-        &event(observed::Event::ContextSnapshot(value), 1),
+        &event(observed::Event::ContextSnapshot(value.clone()), 1),
         Instant::now(),
         0
     ));
@@ -97,6 +97,10 @@ fn numeric_usage_preserves_confirmed_estimated_and_omits_provider_data() {
         10
     );
     assert_eq!(diagnostics.usage()["context_window"], 1000);
+    assert_eq!(
+        diagnostics.usage()["prompt_tokens"]["estimate"],
+        json!({"system":20,"tools":30,"messages":40,"results":5,"attachments":5})
+    );
     let usage = agent::Usage {
         input_tokens: 9,
         output_tokens: 8,
@@ -110,7 +114,7 @@ fn numeric_usage_preserves_confirmed_estimated_and_omits_provider_data() {
         &event(
             observed::Event::CumulativeUsage(observed::CumulativeUsage {
                 request: usage.clone(),
-                cumulative: usage,
+                cumulative: usage.clone(),
             }),
             2,
         ),
@@ -121,7 +125,102 @@ fn numeric_usage_preserves_confirmed_estimated_and_omits_provider_data() {
         diagnostics.usage()["request_usage"],
         json!({"input_tokens":9,"output_tokens":8})
     );
+    assert!(diagnostics.usage()["last_call"].is_null());
+    let completed = observed::TurnCompleted {
+        turn: 1,
+        stop_reason: "end_turn".into(),
+        usage,
+    };
+    diagnostics.event(
+        &event(observed::Event::TurnCompleted(completed), 3),
+        Instant::now(),
+        0,
+    );
+    assert_eq!(
+        diagnostics.usage()["last_call"],
+        json!({"input_tokens":9,"output_tokens":8,"cache_read_tokens":6,"cache_write_tokens":5})
+    );
     assert!(!diagnostics.usage().to_string().contains("PRIVATE"));
+    let projected = observed::ContextSnapshot {
+        system_prompt_tokens: 0,
+        tool_definitions_tokens: 0,
+        conversation_history_tokens: 55,
+        used_prompt_tokens: 115,
+        ..value.clone()
+    };
+    diagnostics.event(
+        &event(observed::Event::ContextSnapshot(projected.clone()), 4),
+        Instant::now(),
+        0,
+    );
+    assert_eq!(
+        diagnostics.usage()["prompt_tokens"]["used_prompt_tokens"],
+        115
+    );
+    assert_eq!(
+        diagnostics.usage()["prompt_tokens"]["estimate"],
+        json!({"system":20,"tools":30,"messages":55,"results":5,"attachments":5})
+    );
+    let mut after_tools = projected.clone();
+    after_tools.turn = 0;
+    diagnostics.event(
+        &event(observed::Event::ContextSnapshot(after_tools.clone()), 5),
+        Instant::now(),
+        0,
+    );
+    assert_eq!(
+        diagnostics.usage()["prompt_tokens"]["estimate"]["system"],
+        20
+    );
+    diagnostics.event(
+        &event(
+            observed::Event::InputAccepted(observed::InputAccepted {
+                text: "Next".into(),
+            }),
+            6,
+        ),
+        Instant::now(),
+        0,
+    );
+    diagnostics.event(
+        &event(observed::Event::ContextSnapshot(after_tools), 7),
+        Instant::now(),
+        0,
+    );
+    assert_eq!(diagnostics.usage()["prompt_tokens"]["estimate"]["tools"], 0);
+    diagnostics.event(
+        &event(observed::Event::ContextSnapshot(value), 8),
+        Instant::now(),
+        0,
+    );
+    let mut state: api::ViewState = serde_json::from_value(json!({
+        "info":{"id":"chat","cwd":"/project","title":null,"live":true},
+        "configuration":{"provider":"studio-local","model":"a","reasoning":null,"mode":"build"},
+        "active_request":null,"requests":[],"plan":null,"goal":null,"user_requests":[],
+        "goal_controls":{"revision":"revision","actions":[]}
+    }))
+    .unwrap();
+    diagnostics.reconcile(&state);
+    state.running_configuration = Some(state.configuration.clone());
+    state.configuration.provider = Some("cloud".into());
+    diagnostics.reconcile(&state);
+    assert_eq!(diagnostics.usage()["context_window"], 1000);
+    state.running_configuration = None;
+    diagnostics.reconcile(&state);
+    for key in [
+        "context_window",
+        "prompt_tokens",
+        "last_call",
+        "request_usage",
+    ] {
+        assert!(diagnostics.usage()[key].is_null(), "{key}");
+    }
+    diagnostics.event(
+        &event(observed::Event::ContextSnapshot(projected), 9),
+        Instant::now(),
+        0,
+    );
+    assert_eq!(diagnostics.usage()["prompt_tokens"]["estimate"]["tools"], 0);
 }
 #[test]
 fn compression_phase_is_not_terminal_cleanup_and_failure_details_are_private() {

@@ -37,8 +37,10 @@ export interface SessionUsage {
     confirmed_prompt_tokens: number;
     estimated_tail_tokens: number;
     provider_confirmed: boolean;
+    estimate?: { system: number; tools: number; messages: number; results: number; attachments: number };
   } | null;
   request_usage?: { input_tokens: number; output_tokens: number } | null;
+  last_call?: { input_tokens: number; output_tokens: number; cache_read_tokens?: number; cache_write_tokens?: number } | null;
   /** The current or last request of the main conversation; null until one runs. */
   execution?: {
     /** On this browser's clock: the run rebases Studio's `elapsed_ms` on receipt.
