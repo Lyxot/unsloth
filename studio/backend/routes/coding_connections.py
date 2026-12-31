@@ -131,7 +131,7 @@ class ConnectionResponse(Response):
                 )
                 # Upstream errors can carry request details and credential metadata.
                 message = {
-                    401: "Reconnect the ChatGPT subscription in Studio Settings.",
+                    401: "Reconnect the ChatGPT subscription in Unsloth Settings.",
                     429: "ChatGPT subscription quota is temporarily unavailable.",
                 }.get(status, f"Provider request failed (HTTP {status}).")
                 headers = None

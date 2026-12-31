@@ -2268,7 +2268,7 @@ export const en = {
         reach: {
           localCommand: "Chat only: local command",
           oauth: "Chat only: OAuth sign-in",
-          studioInternal: "Chat only: Studio endpoint",
+          studioInternal: "Chat only: Unsloth endpoint",
           other: "Chat only",
         },
         draft: {

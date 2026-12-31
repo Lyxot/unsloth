@@ -811,7 +811,7 @@ test("local preparation comes from native state; retry does not replay and clean
   await h.start(state);
   assert.equal(
     codingRunLabel(h.run.getSnapshot()),
-    "Loading Studio local model…",
+    "Loading local model…",
   );
   assert.equal(h.run.getSnapshot().native?.running_configuration, null);
   state.active_request = null;
@@ -821,7 +821,7 @@ test("local preparation comes from native state; retry does not replay and clean
   await h.event({ type: "state", state });
   assert.equal(
     codingRunLabel(h.run.getSnapshot()),
-    "Studio busy · retry when it's free",
+    "Unsloth is busy · Try again later",
   );
   const configurations: unknown[] = [];
   h.api.configure = async (_id, change) => {

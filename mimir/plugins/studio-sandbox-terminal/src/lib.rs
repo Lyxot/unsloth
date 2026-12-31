@@ -22,9 +22,9 @@ const MCP: &str = "mcp";
 const PERMISSIONS: &str = "permissions";
 const EDIT_TOOLS: [&str; 2] = ["edit_file", "write_file"];
 const EDIT_REASON: &str = "Ask before edits is on.";
-const MCP_DENY_REASON: &str = "Studio did not allow this MCP tool to run.";
-const DENY_REASON: &str = "Studio did not allow this command to run.";
-const ASK_REASON: &str = "It runs in Studio's sandbox.";
+const MCP_DENY_REASON: &str = "Unsloth did not allow this MCP tool to run.";
+const DENY_REASON: &str = "Unsloth did not allow this command to run.";
+const ASK_REASON: &str = "It runs in Unsloth's sandbox.";
 const UNREADABLE: &str =
     "This conversation's saved permissions could not be read, so the defaults are in use.";
 const UNSAVED: &str =
@@ -87,7 +87,7 @@ impl Change {
             serde_json::from_str(tail).map_err(|e| format!("Invalid permissions change: {e}"))?;
         if !can_run && change.terminal.is_some() {
             return Err(
-                "This host has no Studio terminal runner. File approvals are still available."
+                "This host has no Unsloth terminal runner. File approvals are still available."
                     .into(),
             );
         }
@@ -225,7 +225,7 @@ fn with_check_output(reason: &str, said: &str) -> String {
     if said.is_empty() {
         reason.into()
     } else {
-        format!("{reason} Studio's check said: {said}")
+        format!("{reason} Unsloth's check said: {said}")
     }
 }
 
@@ -443,7 +443,7 @@ impl Plugin for Terminal {
         let command = if intercepts && has(Capability::HumanCommands) {
             human_commands::add(&human_commands::Descriptor {
                 name: PERMISSIONS.into(),
-                description: "Show or choose this conversation's Studio permissions".into(),
+                description: "Show or choose this conversation's Unsloth permissions".into(),
                 argument: human_commands::Argument::Optional("JSON permissions change".into()),
                 availability: human_commands::Availability::Any,
                 aliases: Vec::new(),
@@ -522,14 +522,14 @@ async fn planning(context: &CallContext) -> bool {
 
 async fn active_goal(context: &CallContext) -> Result<Option<String>, String> {
     let Some(session) = session_control::current(context)
-        .map_err(|e| format!("Could not resolve the Studio session: {e:?}"))?
+        .map_err(|e| format!("Could not resolve the Unsloth session: {e:?}"))?
     else {
         return Ok(None);
     };
     let state = session
         .state(context)
         .await
-        .map_err(|e| format!("Could not read the Studio session: {e:?}"))?;
+        .map_err(|e| format!("Could not read the Unsloth session: {e:?}"))?;
     Ok(state
         .goal
         .filter(|goal| goal.phase == session_control::GoalPhase::Active)
@@ -557,7 +557,7 @@ impl Terminal {
         let Some(runner) = &self.runner else {
             return ai::ToolPreExecutionOutcome::Deny(ai::ToolPreExecutionDecision {
                 value: input,
-                reason: "Studio's terminal runner is unavailable.".into(),
+                reason: "Unsloth's terminal runner is unavailable.".into(),
             });
         };
         let request = serde_json::json!({ "command": command }).to_string();
@@ -667,11 +667,11 @@ impl ShellLaunch for Terminal {
         let runner = self
             .runner
             .as_ref()
-            .ok_or("Studio's terminal runner is unavailable, so no shell command can run in this conversation.")?;
+            .ok_or("Unsloth's terminal runner is unavailable, so no shell command can run in this conversation.")?;
         let mode = self
             .permissions
             .take(&launch.tool_call_id, &launch.command)
-            .ok_or("Studio did not admit this exact command for this call, or its terminal permissions changed. Run it again.")?;
+            .ok_or("Unsloth did not admit this exact command for this call, or its terminal permissions changed. Run it again.")?;
         let root = std::env::current_dir().map_err(|e| e.to_string())?;
         let root = host_paths::to_host(root.to_str().ok_or("Project path must be UTF-8")?)?;
         Ok(Some(runner.launcher(mode, launch.mode, root)))
@@ -912,8 +912,8 @@ mod tests {
     fn a_check_refusal_reaches_the_reason() {
         assert_eq!(with_check_output(ASK_REASON, ""), ASK_REASON);
         assert_eq!(
-            with_check_output(DENY_REASON, "Studio terminal: requires Linux."),
-            format!("{DENY_REASON} Studio's check said: Studio terminal: requires Linux.")
+            with_check_output(DENY_REASON, "Unsloth terminal: requires Linux."),
+            format!("{DENY_REASON} Unsloth's check said: Unsloth terminal: requires Linux.")
         );
     }
 

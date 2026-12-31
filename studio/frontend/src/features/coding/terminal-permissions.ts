@@ -29,7 +29,7 @@ const TERMINAL_MODES: readonly unknown[] = ["ask", "auto", "off", "full"];
 
 function parsePermissions(id: string, reply: PermissionsReply): Permissions | null {
   if (reply.conversation_id !== id)
-    throw new Error("Studio received permissions for a different chat. Try again.");
+    throw new Error("Unsloth received permissions for a different chat. Try again.");
   const { terminal, edits, allow_edits_until_goal_ends } = reply;
   if (terminal === null && edits === null && allow_edits_until_goal_ends === null) return null;
   if (
@@ -37,7 +37,7 @@ function parsePermissions(id: string, reply: PermissionsReply): Permissions | nu
     (edits !== "ask" && edits !== "allow") ||
     typeof allow_edits_until_goal_ends !== "boolean"
   )
-    throw new Error("Studio couldn't read the terminal permissions.");
+    throw new Error("Unsloth couldn't read the terminal permissions.");
   return {
     terminal: terminal as PermissionMode,
     edits,
@@ -62,7 +62,7 @@ function applied(permissions: Permissions, change: PermissionChange) {
 
 export async function changePermissions(id: string, api: PermissionApi, change: PermissionChange) {
   const confirmed = await readPermissions(id, api, change);
-  if (confirmed === null) throw new Error("The Studio terminal plugin is unavailable.");
+  if (confirmed === null) throw new Error("The Unsloth terminal plugin is unavailable.");
   if (!applied(confirmed, change)) throw new Error("The permission change did not take effect.");
   return confirmed;
 }

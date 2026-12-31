@@ -37,7 +37,7 @@ export function applyTextDelta(
     !delta
   )
     throw new Error(
-      "Studio received an update it couldn't read. Reconnect to load the chat again.",
+      "Unsloth received an update it couldn't read. Reconnect to load the chat again.",
     );
   const index = rows.findIndex((item) => item.id === row.id);
   const prior = index < 0 ? undefined : rows[index];
@@ -48,14 +48,14 @@ export function applyTextDelta(
       prior.request_id !== row.request_id)
   )
     throw new Error(
-      "Studio received an update it couldn't read. Reconnect to load the chat again.",
+      "Unsloth received an update it couldn't read. Reconnect to load the chat again.",
     );
   const length = prior
     ? (lengths.get(prior) ?? encoder.encode(prior.text ?? "").length)
     : 0;
   if (offset !== length)
     throw new Error(
-      "Studio received an update it couldn't read. Reconnect to load the chat again.",
+      "Unsloth received an update it couldn't read. Reconnect to load the chat again.",
     );
   const next: CodingRow = { ...row, text: (prior?.text ?? "") + delta };
   lengths.set(next, length + encoder.encode(delta).length);

@@ -766,7 +766,7 @@ test("lost command reply reconstructs a fresh view and never blindly retries or 
   });
   await assert.rejects(
     h.run.executeCommand("compress"),
-    /Studio didn't run this command/,
+    /Unsloth didn't run this command/,
   );
   await h.start();
   assert.deepEqual(h.run.getSnapshot().uncertainCommand, {
@@ -777,7 +777,7 @@ test("lost command reply reconstructs a fresh view and never blindly retries or 
   // A state capture cannot prove arbitrary contributed command effects. Keep unknown explicit.
   await assert.rejects(
     h.run.executeCommand("compress"),
-    /Studio didn't run this command/,
+    /Unsloth didn't run this command/,
   );
   assert.equal(h.invocations.length, 1);
   assert.equal(h.run.getSnapshot().commandOutcome, null);
@@ -810,7 +810,7 @@ test("command identity survives remount, stores no arguments, and only exact set
   );
   await assert.rejects(
     reopened.run.executeCommand("inspect"),
-    /Studio didn't run this command/,
+    /Unsloth didn't run this command/,
   );
   reopened.api.commandReceipt = async (id, operation) => ({
     conversation_id: id,

@@ -15,9 +15,9 @@ function WorkspaceBreadcrumb({ cwd, picker }: { cwd: string | null; picker?: Rea
     <div role="group" aria-label="Workspace" className="flex min-w-0 max-w-full items-center gap-0.5 @max-[360px]:flex-[1_1_50%]">
       {hasProject && (
         <>
-          <span className="flex shrink-0 items-center gap-1.5 @max-[360px]:sr-only" title="The machine running Studio">
+          <span className="flex shrink-0 items-center gap-1.5 @max-[360px]:sr-only" title="The machine running Unsloth">
             <Monitor className="size-3.5" aria-hidden />
-            <span className="@max-[420px]:sr-only">Studio host</span>
+            <span className="@max-[420px]:sr-only">Unsloth host</span>
           </span>
           <ChevronRight className="size-3 shrink-0 opacity-60 @max-[360px]:hidden" aria-hidden />
         </>

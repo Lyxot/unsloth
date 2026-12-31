@@ -146,9 +146,7 @@ async def test_an_unreadable_list_is_a_plain_gateway_error(coding_app):
     ) as client:
         response = await client.get("/api/coding/conversations/c/terminals")
     assert response.status_code == 502
-    assert (
-        response.json()["detail"] == "Coding sent a background command list Studio could not read."
-    )
+    assert response.json()["detail"] == "Unsloth couldn't read the list of background commands."
 
 
 @pytest.mark.asyncio

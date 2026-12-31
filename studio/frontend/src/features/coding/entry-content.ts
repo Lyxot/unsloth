@@ -118,7 +118,7 @@ export function resolveEntryPage(
 ): EntryPage {
   signal.throwIfAborted();
   if (!raw || !sameCut(raw.cut, cut) || !Array.isArray(raw.rows))
-    throw new Error("Studio couldn't load this part of the chat.");
+    throw new Error("Unsloth couldn't load this part of the chat.");
   const page = { ...raw, rows: [...raw.rows] };
   const references: { row: CodingRow; ref: ContentReference }[] = [];
   for (const row of page.rows) {

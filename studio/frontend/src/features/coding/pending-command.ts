@@ -31,7 +31,7 @@ export function pendingCommandStore(
         value.name.length > 256
       )
         throw new Error(
-          "Studio couldn't read the command it saved in this browser. Check whether the command ran before you run another.",
+          "Unsloth couldn't read the saved command. Check whether the command ran before you run another.",
         );
       return { operation_id: value.operation_id, name: value.name };
     },
@@ -45,7 +45,7 @@ export function pendingCommandStore(
       target.setItem(key, value);
       if (target.getItem(key) !== value)
         throw new Error(
-          "Studio couldn't save the command in this browser. Nothing was sent.",
+          "Unsloth couldn't save the command on this device. Nothing was sent.",
         );
     },
     clear(operation: string) {
@@ -54,7 +54,7 @@ export function pendingCommandStore(
       target.removeItem(key);
       if (target.getItem(key) !== null)
         throw new Error(
-          "Studio couldn't clear the finished command from this browser. Allow site storage, then try again.",
+          "Unsloth couldn't clear the finished command. Check local storage access, then try again.",
         );
     },
   };

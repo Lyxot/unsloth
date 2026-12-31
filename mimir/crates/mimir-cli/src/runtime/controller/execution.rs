@@ -143,7 +143,7 @@ impl SessionController {
         tokio::select! {
             biased;
             () = token.cancelled() => return Err(ConfigurationError::InvalidState(
-                "Request cancelled before Studio model configuration.".into(),
+                "Request cancelled before Unsloth model configuration.".into(),
             )),
             result = self.runtime.refresh_studio_catalog(&mut settings) => {
                 result.map_err(ConfigurationError::InvalidState)?;
@@ -157,7 +157,7 @@ impl SessionController {
             .map_err(ConfigurationError::InvalidSelection)?;
         if configuration.current_model().map(|model| &model.api_model) != api_model.as_ref() {
             return Err(ConfigurationError::InvalidSelection(
-                "Studio's model identity changed during loading. Select it again.".into(),
+                "Unsloth's model identity changed during loading. Select it again.".into(),
             ));
         }
         self.update_host(
@@ -225,7 +225,7 @@ impl SessionController {
     ) -> Result<(), ConfigurationError> {
         use mimir_plugin::session_control::{ExecutionPreparation, ExecutionPreparationPhase};
         let model = configuration.selected.model.as_deref().ok_or_else(|| {
-            ConfigurationError::InvalidSelection("Studio local model is not selected.".into())
+            ConfigurationError::InvalidSelection("Local model is not selected.".into())
         })?;
         let api_model = configuration
             .providers
@@ -234,7 +234,7 @@ impl SessionController {
             .and_then(|provider| provider.models.iter().find(|choice| choice.id == model))
             .map(|choice| choice.api_model.clone())
             .ok_or_else(|| {
-                ConfigurationError::InvalidSelection("Studio local model is unavailable.".into())
+                ConfigurationError::InvalidSelection("Local model is unavailable.".into())
             })?;
         let request = self
             .lifecycle
@@ -244,12 +244,12 @@ impl SessionController {
             .clone()
             .ok_or_else(|| {
                 ConfigurationError::InvalidState(
-                    "Studio local admission requires an active native request.".into(),
+                    "Local model admission requires an active native request.".into(),
                 )
             })?;
         if token.is_cancelled() {
             return Err(ConfigurationError::InvalidState(
-                "Request cancelled before Studio local admission.".into(),
+                "Request cancelled before local model admission.".into(),
             ));
         }
         self.lifecycle
@@ -271,7 +271,7 @@ impl SessionController {
                     .await
             }
             _ => Err(crate::runtime::studio_local::StudioError::from(
-                "Studio local models are not available here.",
+                "Local models are not available here.",
             )),
         };
         let mut lifecycle = self

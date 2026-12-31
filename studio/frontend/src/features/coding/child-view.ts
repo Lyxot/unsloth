@@ -35,7 +35,7 @@ const MAX_TEXT = 512 * 1024;
 const failure = (error: unknown) =>
   error instanceof Error
     ? error.message
-    : "Studio couldn't load this agent.";
+    : "Unsloth couldn't load this agent.";
 const validIdentity = (child: ChildIdentity) =>
   typeof child?.handle === "string" &&
   child.handle.length > 0 &&
@@ -80,13 +80,13 @@ export function createChildView(
   };
   function put(child: ChildAttempt, historical = false, deferred = false) {
     if (!validIdentity(child))
-      throw new Error("Studio couldn't read an update about an agent.");
+      throw new Error("Unsloth couldn't read an update about an agent.");
     if (
       child.cut &&
       (typeof child.cut.journal !== "object" ||
         child.cut.journal.child !== child.handle)
     )
-      throw new Error("Studio couldn't read an update about an agent.");
+      throw new Error("Unsloth couldn't read an update about an agent.");
     const index = state.attempts.findIndex((item) => sameChild(item, child));
     // A saved observation cannot turn an attempt live or replace an ordered cut.
     const prior = state.attempts[index];
@@ -246,9 +246,9 @@ export function createChildView(
       (detail.child && !sameChild(detail.child, identity)) ||
       (detail.outcome && !sameChild(detail.outcome, identity))
     )
-      throw new Error("Studio received details for another run of this agent. Try again.");
+      throw new Error("Unsloth received details for another run of this agent. Try again.");
     if (detail.outcome && !terminalChild(detail.outcome))
-      throw new Error("Studio couldn't tell how this agent ended. Try again.");
+      throw new Error("Unsloth couldn't tell how this agent ended. Try again.");
     const prior = selected();
     if (detail.child && prior) {
       // Bounded 'children' reads can advance independently. Only fill descriptive
@@ -290,7 +290,7 @@ export function createChildView(
     }
     if (!current(g, identity) || revision !== historyRevision) return;
     if (page.newer)
-      throw new Error("Studio couldn't load this agent's latest messages. Try again.");
+      throw new Error("Unsloth couldn't load this agent's latest messages. Try again.");
     saved = page.rows.map((row) => ({ ...row, historical: true }));
     // Initial reads are older than activity arriving during the read. Checkpoints
     // prune their pre-cut suffix before reading, never erase post-cut activity.
@@ -415,7 +415,7 @@ export function createChildView(
     },
     activity(identity: ChildIdentity, rows: CodingRow[]) {
       if (!validIdentity(identity))
-        throw new Error("Studio couldn't read an update about an agent.");
+        throw new Error("Unsloth couldn't read an update about an agent.");
       const provisional = [...liveRows(identity)];
       for (const row of rows) {
         const index = provisional.findIndex((item) => item.id === row.id);
@@ -428,7 +428,7 @@ export function createChildView(
     },
     textDelta(identity: ChildIdentity, event: TextDelta) {
       if (!validIdentity(identity))
-        throw new Error("Studio couldn't read an update about an agent.");
+        throw new Error("Unsloth couldn't read an update about an agent.");
       live.set(childKey(identity), applyTextDelta(liveRows(identity), event));
       if (state.inspection && sameChild(identity, state.inspection))
         publish(true);
@@ -444,7 +444,7 @@ export function createChildView(
         cut.journal.child !== identity.handle
       )
         throw new Error(
-          "Studio couldn't read an update about an agent.",
+          "Unsloth couldn't read an update about an agent.",
         );
       const child = state.attempts.find((item) => sameChild(item, identity));
       if (child) put({ ...child, cut }, Boolean(child.historical));

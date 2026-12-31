@@ -297,7 +297,7 @@ class CodingRuntime:
                 ):
                     raise CodingRuntimeError(
                         "uncertain",
-                        "Studio couldn't confirm whether Coding can restart. Try again.",
+                        "Unsloth couldn't confirm whether Coding can restart. Try again.",
                     )
                 self._restart_uncertain = False
                 self._restart_prepared = result["admitted"]
@@ -331,7 +331,7 @@ class CodingRuntime:
         if not origin:
             return
         if not current_account().is_signed_in_owner:
-            raise CodingRuntimeError("denied", "Sign in to Studio to use Code.")
+            raise CodingRuntimeError("denied", "Sign in to Unsloth to use Code.")
         self._connection_origin = origin
         if os.environ.get("UNSLOTH_MIMIR_LOCAL_SERVING") == "0":
             return
@@ -340,17 +340,17 @@ class CodingRuntime:
             if self._maintaining:
                 raise CodingRuntimeError("busy", "Coding is restarting. Try again in a moment.")
             if self._closing:
-                raise CodingRuntimeError("unavailable", "Studio is shutting down.")
+                raise CodingRuntimeError("unavailable", "Unsloth is shutting down.")
             if self.local_serving is not None:
                 if self._local_origin != origin:
                     raise CodingRuntimeError(
-                        "conflict", "Studio's address changed. Restart Coding to use it."
+                        "conflict", "Unsloth's address changed. Restart Coding to use it."
                     )
                 return
             if self.process is not None:
                 raise CodingRuntimeError(
                     "busy",
-                    "Coding started without access to Studio's local models. Restart Coding to use them.",
+                    "Coding started without access to Unsloth's local models. Restart Coding to use them.",
                 )
             await self._mint_local_serving(origin)
 
@@ -362,7 +362,7 @@ class CodingRuntime:
 
         account = current_account()
         if not account.is_signed_in_owner:
-            raise CodingRuntimeError("denied", "Sign in to Studio to use Code.")
+            raise CodingRuntimeError("denied", "Sign in to Unsloth to use Code.")
         if self._local_key_id is not None:
             # A failed cancellation retirement remains owned. Never overwrite
             # that receipt with a new mint while its credential may be live.
@@ -371,7 +371,7 @@ class CodingRuntime:
             except Exception:
                 raise CodingRuntimeError(
                     "unavailable",
-                    "Coding couldn't revoke its previous Studio access key. Check Studio's credential storage, then try again.",
+                    "Coding couldn't revoke its previous Unsloth access key. Check Unsloth's credential storage, then try again.",
                 ) from None
             self._local_key_id = None
         incarnation = str(uuid.uuid4())
@@ -411,24 +411,24 @@ class CodingRuntime:
             raise
         except CredentialRotated:
             raise CodingRuntimeError(
-                "denied", "Your Studio sign-in changed. Sign in again, then try again."
+                "denied", "Your Unsloth sign-in changed. Sign in again, then try again."
             ) from None
         self._local_key_id = record["id"]
         if self._closing:
             with anyio.CancelScope(shield = True):
                 await self._close_local_serving(clean = True)
-            raise CodingRuntimeError("unavailable", "Studio is shutting down.")
+            raise CodingRuntimeError("unavailable", "Unsloth is shutting down.")
         self._local_origin = origin
         self.local_serving = CodingLocalServing(incarnation, key, account.username)
 
     async def start(self, *, maintenance: bool = False) -> None:
         async with self._start_lock:
             if active_generations.fenced(self._account.account_id):
-                raise CodingRuntimeError("denied", "This Studio account is disabled.")
+                raise CodingRuntimeError("denied", "This Unsloth account is disabled.")
             if self._maintaining and not maintenance:
                 raise CodingRuntimeError("busy", "Coding is restarting. Try again in a moment.")
             if self._closing:
-                raise CodingRuntimeError("unavailable", "Studio is shutting down.")
+                raise CodingRuntimeError("unavailable", "Unsloth is shutting down.")
             if self._failure:
                 # Never restart implicitly: a lost response may have opened a saved conversation.
                 raise self._failure
@@ -474,7 +474,7 @@ class CodingRuntime:
                         if len(bootstrap) > min(4096, atomic):
                             raise CodingRuntimeError(
                                 "invalid",
-                                "Coding couldn't pass Studio's local model settings to its coding agent.",
+                                "Coding couldn't pass Unsloth's local model settings to its coding agent.",
                             )
                         if os.write(write_fd, bootstrap) != len(bootstrap):
                             raise OSError("Incomplete private bootstrap write")
@@ -506,7 +506,7 @@ class CodingRuntime:
                     self._capability_directory = None
                 raise CodingRuntimeError(
                     "unavailable",
-                    "Coding couldn't start its coding agent. Check that the agent is installed on the Studio host "
+                    "Coding couldn't start its coding agent. Check that the agent is installed on the Unsloth host "
                     "and that UNSLOTH_MIMIR_EXECUTABLE points to it.",
                 ) from exc
             self._connection_account = None
@@ -737,7 +737,7 @@ class CodingRuntime:
                         )
                     except OSError as exc:
                         raise CodingRuntimeError(
-                            "unavailable", "Studio could not prepare the Coding capabilities."
+                            "unavailable", "Unsloth could not prepare the Coding capabilities."
                         ) from exc
         return await self._request(method, params, expected_generation = expected_generation)
 
@@ -1112,7 +1112,7 @@ class CodingRuntime:
             "message": "Coding stopped cleanly."
             if confirmed
             else "Coding didn't confirm that it stopped cleanly. Tools, subagents or local models it started may "
-            "still be running; check the Studio host before continuing.",
+            "still be running; check the Unsloth host before continuing.",
         }
         if not confirmed:
             log.error("Mimir cleanup was not confirmed (exit=%s, forced=%s)", exit_code, forced)
@@ -1178,11 +1178,11 @@ class CodingRuntime:
             raise CodingRuntimeError("denied", "This restart belongs to another Coding session.")
         async with self._maintenance_lock:
             if self._closing:
-                raise CodingRuntimeError("unavailable", "Studio is shutting down.")
+                raise CodingRuntimeError("unavailable", "Unsloth is shutting down.")
             if self._cleanup_failed:
                 raise CodingRuntimeError(
                     "cleanup_failed",
-                    "Coding didn't finish cleaning up after it last stopped. Check the Studio host before restarting it.",
+                    "Coding didn't finish cleaning up after it last stopped. Check the Unsloth host before restarting it.",
                 )
             if self._restart_uncertain and not self._failure:
                 raise CodingRuntimeError(
@@ -1332,7 +1332,7 @@ class CodingRuntime:
 def runtime_for(app) -> CodingRuntime:
     account = current_account()
     if active_generations.fenced(account.account_id):
-        raise CodingRuntimeError("denied", "This Studio account is disabled.")
+        raise CodingRuntimeError("denied", "This Unsloth account is disabled.")
     if account.account_id != OWNER_ACCOUNT_ID or account.via_api_key:
         raise CodingRuntimeError("denied", "Code requires the installation owner's session.")
     runtime = getattr(app.state, "coding_runtime", None)
@@ -1381,7 +1381,7 @@ async def prepare_owner_login(app) -> None:
     if runtime._cleanup_failed:
         raise CodingRuntimeError(
             "cleanup_failed",
-            "Code could not confirm the previous session stopped. Check the Studio host.",
+            "Code could not confirm the previous session stopped. Check the Unsloth host.",
         )
     if app.state.coding_runtime is runtime:
         app.state.coding_runtime = None

@@ -9,7 +9,7 @@ const healthy = (status: string | undefined) =>
   !status || ["running", "not_started"].includes(status);
 const STATUS_WORDS: Record<string, string> = {
   disconnected: "Code lost its connection.",
-  maintenance_unconfirmed: "Studio couldn't confirm Code restarted.",
+  maintenance_unconfirmed: "Unsloth couldn't confirm Code restarted.",
   restart_prepared: "Code is about to restart.",
   stopped: "Code has stopped.",
   cleanup_failed: "Code didn't shut down cleanly.",

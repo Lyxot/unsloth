@@ -4,7 +4,7 @@
 import { takeSseFrame } from "../../lib/sse-framing.ts";
 
 const DISCONNECTED =
-  "Studio lost the connection to this chat. Reconnect to keep following it.";
+  "Unsloth lost the connection to this chat. Reconnect to keep following it.";
 
 async function checkFrame(
   frame: string,
@@ -63,7 +63,7 @@ function fragmentAssembler() {
   } | null = null;
   const invalid = () =>
     new Error(
-      "Studio received an update it couldn't read. Reconnect to load the chat again.",
+      "Unsloth received an update it couldn't read. Reconnect to load the chat again.",
     );
   return (value: unknown): unknown | null => {
     const view = value as Record<string, unknown>;
@@ -148,7 +148,7 @@ export async function consumeCodingEvents(
       while (frame && !signal.aborted) {
         if (frame.event.length > 2 * 1024 * 1024)
           throw new Error(
-            "Studio received an update too large to show. Reconnect to load the chat again.",
+            "Unsloth received an update too large to show. Reconnect to load the chat again.",
           );
         await checkFrame(frame.event, accept);
         buffer = frame.remainder;
@@ -165,7 +165,7 @@ export async function consumeCodingEvents(
       }
       if (buffer.length > 2 * 1024 * 1024)
         throw new Error(
-          "Studio received an update too large to show. Reconnect to load the chat again.",
+          "Unsloth received an update too large to show. Reconnect to load the chat again.",
         );
     }
   } finally {

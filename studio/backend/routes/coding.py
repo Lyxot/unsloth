@@ -527,7 +527,7 @@ class PublicEntrySelection(BaseModel):
 
 # Mimir's words for these are diagnostics; to the person each means only "try again".
 _TRY_AGAIN = {
-    "closed": (409, "This chat closed before Studio could finish. Try again."),
+    "closed": (409, "This chat closed before Unsloth could finish. Try again."),
     "not_ready": (409, "This chat is not ready yet. Try again in a moment."),
     # Mimir stopped the operation, as when it shuts down or the operation runs out of time.
     "cancelled": (503, "Coding stopped before it could finish. Try again."),
@@ -700,9 +700,7 @@ async def local_models_catalog(request: Request):
             await local_catalog(serving.subject), headers = {"Cache-Control": "no-store"}
         )
     except Exception:
-        raise HTTPException(
-            503, "Studio downloaded model inventory is unavailable. Retry explicitly."
-        ) from None
+        raise HTTPException(503, "Unsloth couldn't list downloaded models. Try again.") from None
 
 
 @_local_models.post("/local-models/acquire")
@@ -1229,7 +1227,7 @@ async def delete_conversation(
                     {"op": "remove", "id": workspace["id"], "discard": body.discard},
                 )
             except (ValueError, KeyError, TypeError) as exc:
-                raise HTTPException(502, "Studio could not read this chat's worktree.") from exc
+                raise HTTPException(502, "Unsloth could not read this chat's worktree.") from exc
             if removed.get("ok") is not True:
                 # The Git plugin's own refusal, for example uncommitted work; the chat stays.
                 return {
@@ -1700,7 +1698,7 @@ async def _terminal_permissions(
         permissions = PermissionsReading.model_validate_json(reply["text"])
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(
-            502, "The terminal plugin reported permissions Studio could not read."
+            502, "Unsloth couldn't read the permissions reported by the terminal plugin."
         ) from exc
     return {"conversation_id": conversation_id, **permissions.model_dump(exclude_none = True)}
 
@@ -2007,7 +2005,7 @@ async def background_terminals(
     if not isinstance(terminals, list) or not all(
         isinstance(row, dict) and isinstance(row.get("launch_id"), str) for row in terminals
     ):
-        raise HTTPException(502, "Coding sent a background command list Studio could not read.")
+        raise HTTPException(502, "Unsloth couldn't read the list of background commands.")
 
     async def url(row: dict) -> str | None:
         if row.get("status") != "running":
@@ -2194,7 +2192,7 @@ async def conversation_events(conversation_id: str, request: Request, generation
                     yield _disconnected(
                         CodingRuntimeError(
                             "protocol",
-                            "Studio received an update it couldn't read. Reconnect to load the chat again.",
+                            "Unsloth received an update it couldn't read. Reconnect to load the chat again.",
                         )
                     )
                     return

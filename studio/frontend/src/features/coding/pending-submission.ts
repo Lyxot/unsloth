@@ -46,7 +46,7 @@ export class PendingImageStorageError extends Error {}
 
 // Bytes that would not survive a reload cannot back a retryable delivery.
 const unavailable = async (): Promise<never> => {
-  throw new Error("IndexedDB is not available in this browser.");
+  throw new Error("Local storage is unavailable.");
 };
 const unavailableImageStore: PendingImageStore = {
   put: unavailable,
@@ -178,7 +178,7 @@ export function pendingSubmissionStore(
           !Array.isArray(value.image_manifest))
       )
         throw new Error(
-          "Studio couldn't read the message it saved in this browser, so it can't safely send it again.",
+          "Unsloth couldn't read the saved message, so it can't safely send it again.",
         );
       return {
         key: value.key,
@@ -217,12 +217,12 @@ export function pendingSubmissionStore(
       let manifest: ImageManifestEntry[] | undefined;
       if (bytes?.length) {
         manifest = await imageManifest(bytes);
-        if (!ownerStorageActive(target)) throw new Error("The browser account changed.");
+        if (!ownerStorageActive(target)) throw new Error("The signed-in account changed.");
         try {
           await images().put(name, { key: pending.key, images: bytes });
         } catch {
           throw new PendingImageStorageError(
-            "Durable image storage is unavailable in this browser, so images cannot be sent safely.",
+            "Durable image storage is unavailable on this device, so images cannot be sent safely.",
           );
         }
       }
@@ -231,7 +231,7 @@ export function pendingSubmissionStore(
       if (!ownerStorageActive(target)) {
         if (manifest && (await images().get(name))?.key === pending.key)
           await images().delete(name);
-        throw new Error("The browser account changed.");
+        throw new Error("The signed-in account changed.");
       }
       const value = JSON.stringify({
         version: 2,
@@ -242,7 +242,7 @@ export function pendingSubmissionStore(
       target.setItem(name, value);
       if (target.getItem(name) !== value)
         throw new Error(
-          "Studio couldn't save your message in this browser.",
+          "Unsloth couldn't save your message on this device.",
         );
     },
     /** The exact original images, or a refusal: never a different payload.
@@ -261,7 +261,7 @@ export function pendingSubmissionStore(
           JSON.stringify(pending.image_manifest);
       if (!stored || !verified)
         throw new Error(
-          "The original images for this unconfirmed submission are unavailable in this browser. It was not retried with different content.",
+          "The original images for this unconfirmed submission are unavailable on this device. It was not retried with different content.",
         );
       return stored.images;
     },
@@ -272,7 +272,7 @@ export function pendingSubmissionStore(
         target.removeItem(name);
         if (target.getItem(name) !== null)
           throw new Error(
-            "Studio couldn't clear your sent message from this browser.",
+            "Unsloth couldn't clear your sent message from this device.",
           );
         void images()
           .delete(name)

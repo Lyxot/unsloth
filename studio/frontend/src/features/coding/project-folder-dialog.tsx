@@ -110,7 +110,7 @@ export function ProjectFolderDialog({
       >
         <DialogHeader className="gap-1.5 pr-7">
           <DialogTitle>Choose a project folder</DialogTitle>
-          <DialogDescription>Folders on your Studio host</DialogDescription>
+          <DialogDescription>Folders on your Unsloth host</DialogDescription>
         </DialogHeader>
         <div className="flex shrink-0 items-center gap-2">
           <Button
@@ -267,14 +267,14 @@ export function ProjectFolderDialog({
             </p>
             <div
               className={cn(folderRowClass, "shrink-0")}
-              aria-label="Current device: Studio host"
-              title="The machine running Studio"
+              aria-label="Current device: Unsloth host"
+              title="The machine running Unsloth"
             >
               <Monitor
                 className="size-4 shrink-0 text-muted-foreground"
                 aria-hidden="true"
               />
-              <span className="truncate">Studio host</span>
+              <span className="truncate">Unsloth host</span>
             </div>
           </nav>
           <section
