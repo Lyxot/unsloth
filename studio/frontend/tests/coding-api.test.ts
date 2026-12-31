@@ -99,6 +99,18 @@ test("public entry uses one request with exact cut, generation and abort signal 
   ]);
 });
 
+test("Code browser owner uses the opening generation and a cancellable, non-replayed POST", async () => {
+  const c = client(() => new Response());
+  const run = createCodingRun("a/b", c.api.createCodingRunApi(7), undefined, { storage: memorySubmissionStorage });
+  const signal = new AbortController().signal;
+  await run.openBrowser!(signal);
+  assert.deepEqual(c.requests, [{
+    path: "/api/coding/conversations/a%2Fb/browser",
+    init: { method: "POST", signal, headers: { "X-Mimir-Runtime-Generation": "7" } },
+    options: { retryNetworkErrors: false },
+  }]);
+});
+
 test("permission reads and writes use the session endpoint and its opening generation", async () => {
   const conversation = "project/id";
   const c = client(() => Response.json({ conversation_id: conversation, terminal: "ask", edits: "ask", allow_edits_until_goal_ends: false }));

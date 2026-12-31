@@ -155,6 +155,8 @@ export function createCodingRun(
     onRuntimeLost?: () => void;
     disabledProviders?: () => readonly { id: string }[];
     projectTerminal?: boolean;
+    waitForBrowser?: () => Promise<void> | undefined;
+    verifyBrowser?: () => void;
   } = {},
 ) {
   const pendingStore = pendingSubmissionStore(
@@ -1203,6 +1205,7 @@ export function createCodingRun(
         return false;
       }
     }
+    const verified = state.terminalPermissions ?? shown;
     let existing: PendingSubmission | null;
     try {
       existing = pendingStore.load();
@@ -1251,8 +1254,26 @@ export function createCodingRun(
       });
       return false;
     }
+    // The link can change while permissions and attachments are being saved.
+    try {
+      const browser = options.waitForBrowser?.();
+      if (browser) {
+        await browser;
+        if (checkPermissions) await checkPermissions(verified);
+      }
+      options.verifyBrowser?.();
+    } catch (reason) {
+      if (lifetime.attachment !== attachment) return false;
+      if (!existing) clearPending(key);
+      update({
+        submitting: false,
+        error: `${errorText(reason)} No prompt was sent.`,
+        ...(existing ? {} : { rejectedSubmission: input }),
+      });
+      return false;
+    }
+    if (lifetime.attachment !== attachment) return false;
     if (
-      lifetime.attachment !== attachment ||
       lifetime.incarnation !== incarnation ||
       runtimeLost ||
       state.connection !== "connected"
@@ -1359,8 +1380,12 @@ export function createCodingRun(
       const view = incarnation;
       try {
         expectedRoute = launchRoute();
-        if (checkPermissions) {
-          await checkPermissions();
+        if (checkPermissions || options.waitForBrowser) {
+          const shown = state.terminalPermissions ?? null;
+          const browser = options.waitForBrowser?.();
+          if (browser) await browser;
+          if (checkPermissions) await checkPermissions(shown);
+          options.verifyBrowser?.();
           if (view !== incarnation || state.connection !== "connected")
             throw new Error("The chat reconnected. Review the current plan and try again.");
           launchRoute(expectedRoute);
@@ -1674,6 +1699,7 @@ export function createCodingRun(
     dismissCommandOutcome: () =>
       update({ commandOutcome: null, commandError: null }),
     childView,
+    openBrowser: api.openBrowser?.bind(api, id),
     backgroundTerminals: createBackgroundTerminals(id, api),
     getSnapshot: () => state,
     subscribe: notifications.subscribe,
@@ -1953,8 +1979,12 @@ export function createCodingRun(
         try {
           if (change.action === "start" || change.action === "resume")
             expectedRoute = launchRoute(reviewed);
-          if (checkPermissions) {
-            await checkPermissions();
+          if (checkPermissions || (expectedRoute && options.waitForBrowser)) {
+            const shown = state.terminalPermissions ?? null;
+            const browser = expectedRoute && options.waitForBrowser?.();
+            if (browser) await browser;
+            if (checkPermissions) await checkPermissions(shown);
+            if (expectedRoute) options.verifyBrowser?.();
             if (expectedRoute) launchRoute(expectedRoute);
           }
         } catch (reason) {

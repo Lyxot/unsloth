@@ -78,8 +78,9 @@ impl OwnedRegistration {
 
         let completion = async move {
             let mut errors = Vec::new();
-            for recovery in recoveries {
-                if let Err(error) = recovery.await {
+            // A single turn can hold leases on the entire batch while it is being withdrawn.
+            for result in futures::future::join_all(recoveries).await {
+                if let Err(error) = result {
                     errors.push(error);
                 }
             }
@@ -535,4 +536,27 @@ pub(super) struct GuestCallContext {
     pub(super) model_next: Option<GuestModelStreamNext>,
     pub(super) tool_next: Option<GuestToolExecutionNext>,
     pub(super) command_generation: Option<u64>,
+}
+
+#[test]
+fn a_batch_starts_all_withdrawals_before_waiting_for_leases() {
+    let mut ledger = GuestRecoveryLedger::default();
+    let mut registration = OwnedRegistration::default();
+    let (release, drained) = futures::channel::oneshot::channel();
+    let drained = drained.shared();
+    let started = Arc::new(AtomicU64::new(0));
+    for name in ["first", "second"] {
+        let started = Arc::clone(&started);
+        let drained = drained.clone();
+        registration.extend([ledger.push(name, move || async move {
+            started.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            drained.await.unwrap();
+            Ok(())
+        })]);
+    }
+    let (closed, _) = registration.begin_close(&Mutex::new(ledger), None).unwrap();
+    assert!(closed.clone().now_or_never().is_none());
+    assert_eq!(started.load(std::sync::atomic::Ordering::Relaxed), 2);
+    release.send(()).unwrap();
+    assert_eq!(closed.now_or_never(), Some(Ok(())));
 }

@@ -182,10 +182,10 @@ function SectionTitle({
   );
 }
 
-/** The composer's Browser use switch: the same store, so its pill shows as soon as this is on. */
-function BrowserUseToggle() {
+function BrowserUseToggle({ workspace }: { workspace: boolean }) {
   const t = useT();
-  const disabled = useBrowserAgentDisabled();
+  // Code has its own model and panel, independent of the selection in Chat.
+  const disabled = useBrowserAgentDisabled() && !workspace;
   const enabled = useBrowserAgentStore((state) => state.enabled);
   return (
     <NewTabToggle
@@ -388,12 +388,10 @@ export function NewTabPage({ tabId, web = false }: { tabId: string; web?: boolea
         )}
         {visited ? recentsSection : suggestedSection}
         {visited ? suggestedSection : null}
-        {!workspace && (
-          <div className="flex flex-col gap-2">
-            <BrowserUseToggle />
-            {web ? null : <OpenResearchToggle />}
-          </div>
-        )}
+        <div className="flex flex-col gap-2">
+          <BrowserUseToggle workspace={Boolean(workspace)} />
+          {web || workspace ? null : <OpenResearchToggle />}
+        </div>
       </div>
     </div>
   );

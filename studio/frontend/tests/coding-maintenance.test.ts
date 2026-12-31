@@ -566,6 +566,7 @@ for (const ownerGeneration of [1, 2, 100]) {
       "@/components/assistant-ui/composer-column-inset": columnInset,
       "@/lib/toast-offset": { watchComposerClearance() {} },
       "./model-selection": modelSelection,
+      "./browser-access": { createBrowserAccess: () => ({ watch: () => () => {} }) },
       "./panel-controller": { useCodingPanel: () => ({ refreshGit: () => {} }) },
       "react/jsx-runtime": stubJsxRuntime(),
       "@/components/ui/button": { Button: "button" },

@@ -68,6 +68,10 @@ def coding_native_boundary(monkeypatch):
     from routes import coding
     from .factories_coding import NativeCodingBoundary
 
+    async def browser_events(link):
+        yield 'data: {"ready":true}\n\n'
+
+    monkeypatch.setattr(coding.coding_browser.BrowserLink, "events", browser_events)
     boundary = NativeCodingBoundary()
     monkeypatch.setattr(coding, "runtime_for", lambda app: boundary)
     return boundary

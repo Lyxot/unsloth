@@ -23,6 +23,7 @@ import {
 } from "react";
 import { watchAnswerFocus } from "./answer-focus";
 import { codingModelApi, createCodingRunApi } from "./api";
+import { createBrowserAccess } from "./browser-access";
 import { CodingComposer } from "./coding-composer";
 import { CommandFeedback, ComposerFooter } from "./composer-footer";
 import { DockStrips } from "./dock-strips";
@@ -273,6 +274,7 @@ export function CodingSurface({
   /** A confirmed model change, remembered for the next new conversation. */
   onConfigured?: (configuration: CodingConfiguration) => void;
 }) {
+  const [browser] = useState(createBrowserAccess);
   const [run] = useState(() => {
     if (
       !conversationId ||
@@ -285,7 +287,13 @@ export function CodingSurface({
       conversationId,
       createCodingRunApi(conversationGeneration),
       undefined,
-      { onRuntimeLost, projectTerminal: Boolean(cwd), disabledProviders: () => useExternalProvidersStore.getState().disabledProviders },
+      {
+        onRuntimeLost,
+        projectTerminal: Boolean(cwd),
+        disabledProviders: () => useExternalProvidersStore.getState().disabledProviders,
+        waitForBrowser: browser.beforeSend,
+        verifyBrowser: browser.verify,
+      },
     );
   });
   useEffect(() => {
@@ -432,12 +440,16 @@ export function CodingSurface({
   }, [run]);
   useEffect(() => {
     const releaseFocus = watchAnswerFocus(answerFocus, document, window);
+    const disconnect = run?.openBrowser && conversationId
+      ? browser.watch(`coding:${conversationId}`, run.openBrowser, run)
+      : undefined;
     run?.connect();
     return () => {
+      disconnect?.();
       releaseFocus();
       run?.detach();
     };
-  }, [run]);
+  }, [browser, conversationId, run]);
   useEffect(() => {
     if (!run || !runtimeStatus || conversationGeneration === undefined) return;
     // Successful create/open invalidates prior observations before this owner is

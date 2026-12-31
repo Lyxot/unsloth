@@ -1220,6 +1220,15 @@ On desktop an explicit local address or the button for a running dev server
 grants access to that local origin for the tab. Web builds use Studio’s
 backend fetch and cannot load local addresses.
 
+**Settings → Browser → Let models use the browser** applies to Chat and Code.
+The **Browser use** switch under Suggested on a new web tab changes the same setting.
+Code connects the active conversation automatically and opens the panel when
+the agent uses it. The agent can inspect pages, interact with forms and switch
+between this chat’s web tabs. Chat’s site permissions and approval prompts
+apply even with full terminal access. Closing a pending approval cancels it.
+Leaving the chat, hiding the window or turning off browser use ends access.
+Returning to the chat reconnects if browser use is still on.
+
 ## Verification
 
 ```sh

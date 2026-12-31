@@ -436,6 +436,7 @@ export function CodingWorkspace({
           <PanelShortcuts host={host} />
           <WorkspacePane
             open={Boolean(shown)}
+            web={shown?.kind === "browser"}
             testId={
               shown
                 ? (paneTestIds[shown.kind] ?? `coding-${shown.kind}-panel`)

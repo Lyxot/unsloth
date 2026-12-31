@@ -131,7 +131,8 @@ class CodingRuntime:
         agent = coding_install.locate()
         self.executable = executable or (agent.executable if agent else "mimir")
         self.bundle = agent.plugins if agent else None
-        # Lets the terminal plugin ask Studio about a command, and nothing else.
+        # Plugin callbacks also need a live, chat-specific grant for browser actions.
+        self.browser_links = {}
         self.terminal_key = secrets.token_urlsafe(32)
         self.process: asyncio.subprocess.Process | None = None
         self._start_lock = asyncio.Lock()
@@ -171,6 +172,7 @@ class CodingRuntime:
         self._restart_prepared = False
         self._component_task: asyncio.Task[coding_components.Setup] | None = None
         self._git_enabled = False
+        self.browser_enabled = False
         account = current_account()
         self._account = account
         self._login_retired = False
@@ -431,6 +433,7 @@ class CodingRuntime:
                     "unavailable", setup.message or "Check the Code installation."
                 )
             self._git_enabled = setup.git_enabled
+            self.browser_enabled = setup.browser_enabled
             try:
                 environment = self._environment()
                 if self._owner_session:

@@ -9,6 +9,10 @@ import * as sizing from "../src/components/panel-sizing.ts";
 const { stackedPanelDefaultSize } = sizing;
 
 test("the initial mobile split preserves edit controls without losing the dock", () => {
+  for (const [height, expected] of [[568, 284], [640, 320], [740, 340], [844, 340], [980, 392]]) {
+    const dock = Number.parseFloat(stackedPanelDefaultSize(height, true));
+    assert.equal(Math.round((dock / 100) * height), expected);
+  }
   assert.equal(stackedPanelDefaultSize(0), "40%");
   assert.equal(stackedPanelDefaultSize(600), "30%");
   assert.equal(stackedPanelDefaultSize(844), "40%");
@@ -22,6 +26,7 @@ test("the initial mobile split preserves edit controls without losing the dock",
 test("Code restores the Chat dock width and resets each orientation independently", async (t) => {
   let frame: FrameRequestCallback = () => assert.fail("Expected a scheduled resize");
   let isMobile = false;
+  let web = false;
   const prefs = zustandCreate((set) => ({
     chatSide: "right",
     dockWidth: null,
@@ -45,7 +50,7 @@ test("Code restores the Chat dock width and resets each orientation independentl
       },
     },
   );
-  const view = open(WorkspacePane, () => ({ open: true }));
+  const view = open(WorkspacePane, () => ({ open: true, web }));
   const frames = {
     requestAnimationFrame: (callback: FrameRequestCallback) => {
       frame = callback;
@@ -90,6 +95,14 @@ test("Code restores the Chat dock width and resets each orientation independentl
   changed();
   reset();
   assert.equal(size, 30);
+  size = 44;
+  changed();
+  web = true;
+  await view.settle();
+  frame(0);
+  assert.equal(size, 44);
+  reset();
+  assert.equal(size, 50);
   assert.equal(prefs.getState().dockWidth, 71.5);
 
   isMobile = false;

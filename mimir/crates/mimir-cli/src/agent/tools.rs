@@ -108,6 +108,8 @@ pub(crate) fn tool_view_for_agent(
         .filtered(mimir_tools::ToolFilter::new(move |descriptor| {
             let name = descriptor.name();
             (can_ask_user || name != mimir_tools::tool_names::ASK_USER)
+                // Browser access belongs to the chat linked to the visible panel.
+                && (root || !name.starts_with("studio_browser_"))
                 // Goals belong to the root session.
                 && (root
                     || !matches!(

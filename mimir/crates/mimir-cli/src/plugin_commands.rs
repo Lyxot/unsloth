@@ -128,6 +128,7 @@ pub(crate) fn list(runtime: &RuntimeHost, json: bool) -> Result<()> {
             "{}",
             serde_json::json!({
                 "runtime_version": env!("CARGO_PKG_VERSION"),
+                "studio_browser_root_only": true,
                 "packages": packages,
                 "diagnostics": diagnostics.collect::<Vec<_>>(),
             })

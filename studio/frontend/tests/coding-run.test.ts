@@ -57,6 +57,7 @@ function harness(
   reconnectDelay?: (attempt: number) => number,
   disabledProviders?: () => readonly { id: string }[],
   permissions?: RunApi["permissions"],
+  waitForBrowser?: () => Promise<void>,
 ) {
   let deliver!: (value: unknown) => Promise<void>;
   let connection: AbortSignal | null = null;
@@ -143,6 +144,7 @@ function harness(
     imageStorage: () => images,
     reconnectDelay,
     disabledProviders,
+    waitForBrowser,
   });
   run.connect();
   const event = (event: unknown) =>
@@ -196,6 +198,68 @@ function harness(
     failWatch: (reason: unknown) => failWatch(reason),
   };
 }
+
+test("Code preserves a pending goal when browser registration fails", async () => {
+  const h = harness(undefined, undefined, undefined, undefined, () => Promise.reject(new Error("Browser still connecting")));
+  let calls = 0;
+  h.api.changeGoal = async () => { calls++; throw new Error("Unexpected launch"); };
+  await h.start({
+    ...native(),
+    goal_controls: { revision: "r", actions: [{ action: "start", admitted: true, reason: null }] },
+  });
+  assert.equal(await h.run.changeGoal({ action: "start", revision: "r", objective: "work" }), false);
+  assert.equal(calls, 0);
+  assert.match(h.run.getSnapshot().goalNotice ?? "", /Browser still connecting/);
+  h.run.detach();
+});
+
+test("Code keeps the pending prompt if the chat closes during browser registration", async () => {
+  let cancel!: () => void;
+  const h = harness(undefined, undefined, undefined, undefined, () =>
+    new Promise<void>((_, reject) => { cancel = () => reject(new Error("Interrupted")); }));
+  await h.start();
+  const sent = h.run.send("Open the guide");
+  await tick();
+  h.run.detach();
+  cancel();
+  assert.equal(await sent, false);
+  assert.equal(h.submissions.length, 0);
+  const reopened = harness(h.storage);
+  assert.equal(reopened.run.getSnapshot().uncertainSubmission?.text, "Open the guide");
+  reopened.run.detach();
+});
+
+test("Code rechecks permissions after waiting for browser tools", async () => {
+  for (const grant of ["terminal", "edits"]) {
+    let changed = false;
+    const h = harness(undefined, undefined, undefined, async (id) => ({
+      conversation_id: id,
+      terminal: changed && grant === "terminal" ? "full" : "auto",
+      edits: changed && grant === "edits" ? "allow" : "ask",
+      allow_edits_until_goal_ends: false,
+    }), async () => { changed = true; });
+    await h.start();
+    assert.equal(await h.run.send("Open the guide"), false);
+    assert.equal(h.submissions.length, 0);
+    assert.equal(h.storage.getItem(storageName), null);
+    assert.match(h.run.getSnapshot().error ?? "", /permissions changed|full access/i);
+    h.run.detach();
+  }
+});
+
+test("Code waits for browser tools before the first prompt, then sends once", async () => {
+  let ready!: () => void;
+  const registering = new Promise<void>((resolve) => { ready = resolve; });
+  const h = harness(undefined, undefined, undefined, undefined, () => registering);
+  await h.start();
+  const sent = h.run.send("Open the guide");
+  await tick();
+  assert.equal(h.submissions.length, 0);
+  ready();
+  assert.equal(await sent, true);
+  assert.equal(h.submissions.length, 1);
+  h.run.detach();
+});
 
 test("disabling the selected Studio connection preserves an unsent prompt in an open session", async () => {
   let disabled = [{ id: "example" }];

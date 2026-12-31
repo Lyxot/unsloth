@@ -29,6 +29,7 @@ class Setup:
     state: str
     message: str | None = None
     git_enabled: bool = False
+    browser_enabled: bool = False
 
 
 def _supports(value: str, minimum: str) -> bool:
@@ -74,7 +75,11 @@ def check_catalog(catalog: dict, *, allow_git: bool = True) -> Setup:
                 "incompatible",
                 f"Code needs {plugin_id} {version} enabled for headless use. Update the Studio plugins together.",
             )
-    return Setup("ready", git_enabled = git_enabled)
+    return Setup(
+        "ready",
+        git_enabled = git_enabled,
+        browser_enabled = catalog.get("studio_browser_root_only") is True,
+    )
 
 
 async def _run(executable: str, env: dict[str, str], *args: str) -> bytes:

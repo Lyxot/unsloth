@@ -33,7 +33,12 @@ impl Studio {
 
     pub async fn check(&self, mode: &str, command: &str, cwd: &str) -> Result<Answer, String> {
         let request = serde_json::json!({"mode": mode, "command": command, "cwd": cwd});
-        let (status, body) = self.post(request.to_string().into_bytes()).await?;
+        let (status, body) = self
+            .post(
+                "/api/coding/terminal/check",
+                request.to_string().into_bytes(),
+            )
+            .await?;
         if status != 200 {
             return Err(format!("Studio answered with status {status}."));
         }
@@ -41,7 +46,7 @@ impl Studio {
     }
 
     #[cfg(target_os = "wasi")]
-    async fn post(&self, body: Vec<u8>) -> Result<(u16, Vec<u8>), String> {
+    pub(super) async fn post(&self, path: &str, body: Vec<u8>) -> Result<(u16, Vec<u8>), String> {
         use wasip3::{
             http::{
                 client,
@@ -65,7 +70,7 @@ impl Studio {
             .set_method(&Method::Post)
             .and_then(|()| request.set_scheme(Some(&Scheme::Http)))
             .and_then(|()| request.set_authority(Some(&self.host)))
-            .and_then(|()| request.set_path_with_query(Some("/api/coding/terminal/check")))
+            .and_then(|()| request.set_path_with_query(Some(path)))
             .map_err(|()| "Studio's address is invalid.")?;
         let (response, ()) = futures::join!(client::send(request), async {
             writer.write_all(body).await;
@@ -80,7 +85,7 @@ impl Studio {
     }
 
     #[cfg(not(target_os = "wasi"))]
-    async fn post(&self, _: Vec<u8>) -> Result<(u16, Vec<u8>), String> {
+    pub(super) async fn post(&self, _: &str, _: Vec<u8>) -> Result<(u16, Vec<u8>), String> {
         let Self { host, key: _ } = self;
         Err(format!("{host} is reachable only from the plugin."))
     }

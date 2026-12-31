@@ -49,6 +49,10 @@ def seed_conversation(account) -> dict[str, str]:
 class NativeCodingBoundary:
     def __init__(self):
         self.observation_epoch = uuid.uuid4().hex
+        self.browser_enabled = True
+        self.browser_links = {}
+        self._generation = 1
+        self._closing = False
         self.subjects = []
         self.operations = []
         self.released = []
@@ -95,6 +99,15 @@ class NativeCodingBoundary:
                 "terminals": [
                     {"launch_id": "matrix-launch", "command": SENTINEL, "status": "completed"}
                 ],
+            }
+        if method == "commands":
+            return {"commands": [{"name": SENTINEL}]}
+        if params.get("name") == "studio.sandbox-terminal:browser-link":
+            return {
+                "conversation_id": CONVERSATION_ID,
+                "operation_id": params["operation_id"],
+                "outcome": "display",
+                "text": params["tail"].split()[0],
             }
         if params.get("name") == "studio.sandbox-terminal:permissions":
             return {
@@ -216,7 +229,7 @@ GENERATION_METHODS = {
     "stop_terminal",
 }
 # These routes reshape Mimir's reply, so its text does not come back to the browser.
-_RESHAPED = {"commit-message", "git-summary", "permissions"}
+_RESHAPED = {"browser", "commit-message", "git-summary", "permissions"}
 
 for method, suffix, operation, body, params, success in (
     (
@@ -227,6 +240,7 @@ for method, suffix, operation, body, params, success in (
         {"handle": "matrix-child", "attempt": "1"},
         200,
     ),
+    ("POST", "browser", ("command", "command"), None, {}, 200),
     ("GET", "commands", "commands", None, {}, 200),
     ("GET", "git-summary", "command", None, {}, 200),
     ("GET", "permissions", "command", None, {}, 200),
