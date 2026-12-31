@@ -421,6 +421,68 @@ test("the new-conversation folder and model are remembered across New and reload
   assert.deepEqual(reloaded.getSnapshot().selection, { provider: "p", model: "other" });
 });
 
+test("a preferred model applies to new chats and survives individual overrides until cleared", async () => {
+  const stored = memory();
+  const routes: unknown[] = [];
+  const api = nativeApi({
+    createConversation: async (cwd, configuration) => {
+      routes.push(configuration);
+      return { id: String(routes.length), cwd, runtime_generation: 1 };
+    },
+  });
+  const session = createCodingSession(api, { memory: stored });
+  const preferred = { provider: "one", model: "m", reasoning: "high", preserve_thinking: true };
+  const override = { provider: "two", model: "m" };
+  session.setPreferredModel(preferred);
+  assert.deepEqual(session.getSnapshot().selection, preferred);
+  session.selectModel(override);
+  await session.startConversation();
+  assert.deepEqual(routes, [override]);
+  assert.deepEqual(session.getSnapshot().preferredModel, preferred);
+  session.startNew();
+  assert.deepEqual(session.getSnapshot().selection, preferred);
+  const reload = createCodingSession(api, { memory: stored });
+  reload.selectModel({ provider: "one", model: "m" });
+  await reload.startConversation();
+  assert.deepEqual(routes, [override, preferred]);
+  reload.selectModel(override);
+  await reload.startConversation("/next");
+  assert.deepEqual(routes, [override, preferred, preferred]);
+  const active = reload.getSnapshot().active;
+  reload.setPreferredModel(null);
+  assert.equal(reload.getSnapshot().active, active);
+  reload.startNew();
+  assert.deepEqual(reload.getSnapshot().selection, override);
+  assert.equal(createCodingSession(api, { memory: stored }).getSnapshot().preferredModel, null);
+});
+
+test("new local chats apply only currently supported thinking preferences", async () => {
+  const routes: unknown[] = [];
+  const model = { id: "m", name: "M", api_model: "m", default_reasoning: "high" };
+  const target = { provider: "studio-local", model: "m" };
+  const saved = { ...target, reasoning: "high", preserve_thinking: false };
+  const session = createCodingSession(nativeApi({
+    createConversation: async (cwd, configuration) => {
+      routes.push(configuration);
+      return { id: String(routes.length), cwd };
+    },
+  }), {
+    memory: memory(),
+    readCatalog: async (cwd) => {
+      if (!cwd) throw new Error("Offline");
+      return [{ id: target.provider, name: "Local", models: [cwd === "/loaded"
+        ? { ...model, reasoning: { levels: ["high"] }, preserve_thinking: true }
+        : { ...model, reasoning: "unsupported" }] }];
+    },
+  });
+  session.setPreferredModel({ ...saved });
+  assert.equal(await session.startConversation(null), false);
+  assert.equal(session.getSnapshot().openingUncertainty, null);
+  await session.startConversation("/unloaded");
+  await session.startConversation("/loaded");
+  assert.deepEqual(routes, [target, saved]);
+});
+
 test("New from an open conversation starts in its folder; an empty draft is never auto-sent", async () => {
   const session = createCodingSession(nativeApi(), { memory: memory() });
   await session.openConversation("saved");

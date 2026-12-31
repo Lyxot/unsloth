@@ -364,6 +364,7 @@ export const SETTINGS_SEARCH_INDEX: Record<SettingsTab, TranslationKey[]> = {
     "settings.apiKeys.mcp.title",
   ],
   "coding-models": [
+    "settings.codingAgent.models.preferred",
     "settings.codingAgent.models.startingMode", "settings.codingAgent.models.summary",
     "settings.codingAgent.profile.title", "settings.codingAgent.profile.subagents",
     "settings.codingAgent.profile.limit", "settings.codingAgent.profile.webTools",
@@ -609,6 +610,7 @@ export function renderedSearchEntries(
 export const SETTINGS_SEARCH_KEYWORDS: Partial<
   Record<TranslationKey, TranslationKey>
 > = {
+  "settings.codingAgent.models.preferred": "settings.codingAgent.models.keywords",
   "settings.resources.storage.modelsFolder":
     "settings.resources.storage.modelsFolderKeywords",
   "settings.resources.storage.projectsFolder.label":

@@ -303,7 +303,7 @@ test("new conversation preferences store only where and with which model work st
   const memory = source("../src/features/coding/new-conversation-memory.ts");
   assert.deepEqual(
     [...memory.matchAll(/KEY = "([^"]+)"/g)].map((match) => match[1]),
-    ["unsloth_coding_project", "unsloth_coding_model"],
+    ["unsloth_coding_project", "unsloth_coding_model", "unsloth_coding_default_model"],
   );
 });
 

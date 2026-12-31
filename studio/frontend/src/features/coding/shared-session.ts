@@ -5,7 +5,7 @@ import { useCodingAccess } from "@/features/auth/coding-access";
 import { useExternalProvidersStore } from "../chat/stores/external-providers-store";
 import { useChatPreferencesStore } from "../chat/stores/chat-preferences-store";
 import { changePermissions } from "./terminal-permissions";
-import { codingApi, codingRuntimeApi, createCodingRunApi } from "./api";
+import { codingApi, codingRuntimeApi, createCodingRunApi, readCodingCatalog } from "./api";
 import { createRuntimeMaintenance } from "./runtime-maintenance";
 import { createCodingSession } from "./session";
 
@@ -19,6 +19,7 @@ export function inspectFreshRuntime() {
 }
 
 export const codingSession = createCodingSession(codingApi, {
+  readCatalog: readCodingCatalog,
   onOpened: inspectFreshRuntime,
   disabledProviders: () => useExternalProvidersStore.getState().disabledProviders,
   terminalAvailable: () => codingMaintenance.getSnapshot().status?.terminal_permissions !== "unavailable",

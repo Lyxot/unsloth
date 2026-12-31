@@ -13,6 +13,7 @@ import {
 import { useChatPreferencesStore, useExternalProvidersStore } from "@/features/chat";
 import {
   exactTargetName,
+  enabledReasoning,
   findCodingModel,
   ModelTargetPicker,
   readCodingCatalog,
@@ -20,6 +21,7 @@ import {
   saveCodingProfile,
   type CodingProfile,
   type CodingProfilePatch,
+  type CodingSelection,
   readSummaryTarget,
   sameTarget,
   saveSummaryTarget,
@@ -27,9 +29,10 @@ import {
   type CodingProviderChoice,
   type SummaryTarget,
 } from "@/features/coding";
+import { codingSession } from "@/features/coding/shared-session";
 import { useT } from "@/i18n";
 import { ChevronDown } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { SettingsPageHeader } from "../coding-agent/coding-reach-view";
 import { FollowUpSettingsRow } from "../components/composer-settings";
 import { SettingsRow } from "../components/settings-row";
@@ -44,6 +47,8 @@ export function CodingModelsTab() {
   const setStartingMode = useChatPreferencesStore((s) => s.setCodingStartingMode);
   const [attempt, retry] = useState(0);
   const [saving, setSaving] = useState(false);
+  const catalog = useCatalog(null, attempt);
+  const reload = () => retry(attempt + 1);
   useEffect(() => {
     if (!saving) return;
     const waitForReadback = () => {};
@@ -60,6 +65,7 @@ export function CodingModelsTab() {
         description={t("settings.codingAgent.models.description")}
       />
       <SettingsSection title={t("settings.codingAgent.models.general")}>
+        <PreferredModelRow catalog={catalog} attempt={attempt} retry={reload} saving={saving} />
         <SettingsRow label={t("settings.codingAgent.models.startingMode")}>
           <Select value={startingMode} onValueChange={(value) => {
             if (value === "build" || value === "plan") setStartingMode(value);
@@ -80,7 +86,7 @@ export function CodingModelsTab() {
         <ProfileRows saving={saving} setSaving={setSaving} />
       </SettingsSection>
       <SettingsSection title={t("settings.codingAgent.models.section")}>
-        <SummaryModelRow key={attempt} retry={() => retry(attempt + 1)} saving={saving} setSaving={setSaving} />
+        <SummaryModelRow key={attempt} catalog={catalog} retry={reload} saving={saving} setSaving={setSaving} />
       </SettingsSection>
     </div>
   );
@@ -182,16 +188,49 @@ function ProfileRows({ saving, setSaving }: SaveState) {
   );
 }
 
-function SummaryModelRow({ retry, saving, setSaving }: SaveState & { retry: () => void }) {
-  const t = useT();
-  const disclosure = useId();
-  const [catalog, setCatalog] = useState<CodingProviderChoice[]>();
-  const [catalogError, setCatalogError] = useState<string>();
+type Catalog = { data?: CodingProviderChoice[]; error?: string };
+
+function useCatalog(project: string | null | undefined, attempt: number): Catalog {
+  const [loaded, setLoaded] = useState<Catalog & { project: string | null; attempt: number }>();
+  useEffect(() => {
+    if (project === undefined) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readCodingCatalog(project, signal).then(
+      (data) => {
+        if (!signal.aborted) setLoaded({ project, attempt, data });
+      },
+      (error: unknown) => {
+        if (!signal.aborted) setLoaded({ project, attempt, error: String(error) });
+      },
+    );
+    return () => controller.abort();
+  }, [project, attempt]);
+  return loaded && loaded.project === project && loaded.attempt === attempt ? loaded : {};
+}
+
+type CatalogProps = { catalog: Catalog; retry: () => void };
+
+function PreferredModelRow({ catalog, attempt, retry, saving }: CatalogProps & { attempt: number; saving: boolean }) {
+  const { preferredModel, active, project, pending } = useSyncExternalStore(
+    codingSession.subscribe, codingSession.getSnapshot,
+  );
+  const cwd = active ? active.cwd : project;
+  const folder = useCatalog(cwd ?? undefined, attempt);
+  return (
+    <ModelFields
+      catalog={cwd ? folder : catalog}
+      retry={retry}
+      saving={saving || pending !== null}
+      saved={preferredModel}
+      onChange={codingSession.setPreferredModel}
+    />
+  );
+}
+
+function SummaryModelRow({ catalog, retry, saving, setSaving }: SaveState & CatalogProps) {
   const [saved, setSaved] = useState<SummaryTarget>();
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  const disabledProviders = useExternalProvidersStore((s) => s.disabledProviders);
-
   useEffect(() => {
     const abort = new AbortController();
     const { signal } = abort;
@@ -205,44 +244,8 @@ function SummaryModelRow({ retry, saving, setSaving }: SaveState & { retry: () =
         }
       },
     );
-    void readCodingCatalog(null, signal).then(
-      (data) => {
-        if (!signal.aborted) setCatalog(data);
-      },
-      (error: unknown) => {
-        if (!signal.aborted)
-          setCatalogError(
-            error instanceof Error ? error.message : String(error),
-          );
-      },
-    );
     return () => abort.abort();
   }, []);
-
-  const providers = (catalog ?? []).filter(
-    (p) =>
-      p.id !== "studio-local" && !studioConnectionBlockedReason(p.id, disabledProviders),
-  );
-  const match = findCodingModel(providers, saved ?? null);
-  const value = saved
-    ? {
-        ...saved,
-        name: match?.model.name ?? saved.model,
-        providerName: match?.provider.name ?? saved.provider,
-      }
-    : null;
-  const levels =
-    match && match.model.reasoning !== "unsupported"
-      ? match.model.reasoning.levels
-      : [];
-  const inherit = t("settings.codingAgent.models.inherit");
-  const label = t("settings.codingAgent.models.summary");
-  const shown =
-    saved === undefined
-      ? t(saveError !== null ? "common.error" : "common.loading")
-      : value
-        ? exactTargetName(value)
-        : inherit;
 
   async function save(next: SummaryTarget) {
     if (saving || saved === undefined) return;
@@ -267,18 +270,77 @@ function SummaryModelRow({ retry, saving, setSaving }: SaveState & { retry: () =
   }
 
   return (
+    <ModelFields
+      summary
+      catalog={catalog}
+      retry={retry}
+      saving={saving}
+      saveError={saveError}
+      saved={saved && { provider: saved.provider, model: saved.model, reasoning: saved.thinking_effort }}
+      onChange={(target) => void save(target && {
+        provider: target.provider,
+        model: target.model,
+        ...(target.reasoning && { thinking_effort: target.reasoning }),
+      })}
+    />
+  );
+}
+
+function ModelFields({
+  catalog, retry, saved, saving, saveError = null, summary = false, onChange,
+}: CatalogProps & {
+  saved: CodingSelection | null | undefined;
+  saving: boolean;
+  saveError?: string | null;
+  summary?: boolean;
+  onChange: (selection: CodingSelection | null) => void;
+}) {
+  const t = useT();
+  const disclosure = useId();
+  const [open, setOpen] = useState(false);
+  const disabledProviders = useExternalProvidersStore((s) => s.disabledProviders);
+  const catalogError = catalog.error;
+  const providers = (catalog.data ?? []).filter(
+    (p) =>
+      (!summary || p.id !== "studio-local") && !studioConnectionBlockedReason(p.id, disabledProviders),
+  );
+  const match = findCodingModel(providers, saved ?? null);
+  const value = saved
+    ? {
+        ...saved,
+        name: match?.model.name ?? saved.model,
+        providerName: match?.provider.name ?? saved.provider,
+      }
+    : null;
+  const levels =
+    match && match.model.reasoning !== "unsupported"
+      ? match.model.reasoning.levels
+      : [];
+  const inherit = t(summary ? "settings.codingAgent.models.inherit" : "settings.codingAgent.models.recent");
+  const label = t(summary ? "settings.codingAgent.models.summary" : "settings.codingAgent.models.preferred");
+  const effortLabel = t(summary ? "settings.codingAgent.models.effort" : "settings.codingAgent.models.thinking");
+  const local = saved?.provider === "studio-local";
+  const preserve = match?.model.preserve_thinking;
+  const shown =
+    saved === undefined
+      ? t(saveError !== null ? "common.error" : "common.loading")
+      : value
+        ? exactTargetName(value)
+        : inherit;
+
+  return (
     <>
       <SettingsRow
         label={label}
         description={
-          <span id={disclosure}>{t("settings.codingAgent.models.cloud")}</span>
+          <span id={disclosure}>{t(summary ? "settings.codingAgent.models.cloud" : "settings.codingAgent.models.preferredHint")}</span>
         }
       >
         <ModelTargetPicker
           targets={{
             providers,
-            loaded: !!catalog,
-            error: catalogError ?? null,
+            loaded: !!catalog.data,
+            error: catalog.error ?? null,
             originName: inherit,
           }}
           origin={null}
@@ -291,9 +353,7 @@ function SummaryModelRow({ retry, saving, setSaving }: SaveState & { retry: () =
           value={value}
           onChange={(target) => {
             if (target !== saved && !sameTarget(saved, target)) {
-              void save(
-                target && { provider: target.provider, model: target.model },
-              );
+              onChange(target && { provider: target.provider, model: target.model });
             }
           }}
         >
@@ -301,6 +361,7 @@ function SummaryModelRow({ retry, saving, setSaving }: SaveState & { retry: () =
             type="button"
             size="sm"
             variant="outline"
+            className="max-w-full"
             disabled={saving || saved === undefined}
             aria-label={`${label}: ${shown}`}
             aria-describedby={disclosure}
@@ -311,7 +372,7 @@ function SummaryModelRow({ retry, saving, setSaving }: SaveState & { retry: () =
           </Button>
         </ModelTargetPicker>
       </SettingsRow>
-      {saved && catalog && !match && (
+      {saved && catalog.data && !match && (
         <p className="text-xs text-muted-foreground">
           {t(
             studioConnectionBlockedReason(saved.provider, disabledProviders)
@@ -322,21 +383,23 @@ function SummaryModelRow({ retry, saving, setSaving }: SaveState & { retry: () =
         </p>
       )}
       {saved && levels.length > 0 && (
-        <SettingsRow label={t("settings.codingAgent.models.effort")}>
+        <SettingsRow label={effortLabel}>
           <Select
-            value={saved.thinking_effort ?? "default"}
+            value={saved.reasoning ?? "default"}
             disabled={saving}
             onValueChange={(effort) => {
-              void save({
-                provider: saved.provider,
-                model: saved.model,
-                ...(effort !== "default" && { thinking_effort: effort }),
+              const reasoning = effort === "default" ? undefined : effort;
+              onChange({
+                ...saved,
+                reasoning,
+                ...(local && preserve != null && (reasoning ?? match?.model.default_reasoning) === "off"
+                  ? { preserve_thinking: false } : {}),
               });
             }}
           >
             <SelectTrigger
               size="sm"
-              aria-label={t("settings.codingAgent.models.effort")}
+              aria-label={effortLabel}
             >
               <SelectValue />
             </SelectTrigger>
@@ -344,10 +407,10 @@ function SummaryModelRow({ retry, saving, setSaving }: SaveState & { retry: () =
               <SelectItem value="default">
                 {t("managedEngines.precisionAuto")}
               </SelectItem>
-              {saved.thinking_effort &&
-                !levels.includes(saved.thinking_effort) && (
-                  <SelectItem value={saved.thinking_effort} disabled>
-                    {saved.thinking_effort}
+              {saved.reasoning &&
+                !levels.includes(saved.reasoning) && (
+                  <SelectItem value={saved.reasoning} disabled>
+                    {saved.reasoning}
                   </SelectItem>
                 )}
               {levels.map((level) => (
@@ -357,6 +420,27 @@ function SummaryModelRow({ retry, saving, setSaving }: SaveState & { retry: () =
               ))}
             </SelectContent>
           </Select>
+        </SettingsRow>
+      )}
+      {!summary && saved && preserve != null && (
+        <SettingsRow
+          label={t("composerModelPicker.foot.preserveThinking")}
+          description={t("settings.codingAgent.models.preserveHint")}
+        >
+          <Switch
+            aria-label={t("composerModelPicker.foot.preserveThinking")}
+            checked={saved.preserve_thinking ?? preserve}
+            disabled={saving}
+            onCheckedChange={(enabled) => {
+              const reasoning = saved.reasoning ?? match?.model.default_reasoning;
+              const on = enabledReasoning(match?.model);
+              onChange({
+                ...saved,
+                preserve_thinking: enabled,
+                ...(enabled && local && reasoning === "off" && on ? { reasoning: on } : {}),
+              });
+            }}
+          />
         </SettingsRow>
       )}
       {(saveError !== null || catalogError) && (

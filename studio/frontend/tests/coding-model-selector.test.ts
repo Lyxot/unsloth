@@ -638,6 +638,9 @@ test("local picker clears unloaded selections and restores controls only while l
   assert.equal(source.selection?.loaded, false);
   assert.equal(source.loaded, false);
   assert.deepEqual(preloads, []);
+  const preferred = view.render({ ...props, adoptResident: false }).source.selection;
+  assert.equal(preferred?.placeholder, "Q4");
+  assert.equal(preferred?.loaded, false);
   source.onPick("repo", { ...localMeta, ggufVariant: "Q4" });
   await tick();
   assert.deepEqual(preloads, ["exact-Q4"]);
@@ -904,6 +907,29 @@ test("toggle-only thinking and preserve thinking use the same coupled controls a
   assert.equal(off?.reasoning.thinking?.enabled, false);
   off?.preserveThinking?.onChange(true); await tick();
   assert.deepEqual(changes[1], { preserve_thinking: true, reasoning: "high" });
+});
+
+test("turning thinking off omits preservation on models without that control", async () => {
+  for (const toggle of [true, false]) {
+    const changes: selection.CodingConfigurationChange[] = [];
+    const view = mount(0, {
+      models: downloadedModels, residency: { state: "loaded" },
+      status: toggle ? { supports_reasoning: true, reasoning_style: "enable_thinking", reasoning_always_on: false } : undefined,
+      preload: () => {}, unload: async () => {},
+    });
+    const props = { ...localProps(async (change) => { changes.push(change); }),
+      readCatalog: async (): Promise<selection.CodingProviderChoice[]> => [{
+        id: "studio-local", name: "Local", models: [{ id: "exact-Q4", name: "Q4", api_model: "repo",
+          default_reasoning: "high", reasoning: { levels: ["off", "high"] }, preserve_thinking: null }],
+      }],
+    };
+    view.render(props); view.start(); await tick();
+    const reasoning = view.render(props).source.runtimeControls?.reasoning;
+    if (toggle) reasoning?.thinking?.onChange(false);
+    else reasoning?.onChange("off");
+    await tick();
+    assert.deepEqual(changes, [{ reasoning: "off" }]);
+  }
 });
 
 test("selecting an already resident quant configures Mimir without another load", async () => {

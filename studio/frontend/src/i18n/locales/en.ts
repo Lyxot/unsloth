@@ -2277,6 +2277,12 @@ export const en = {
       models: {
         title: "Conversation defaults",
         general: "Conversation behavior",
+        preferred: "New chat model",
+        keywords: "default reasoning thinking effort preserve cloud local",
+        preferredHint: "Applies in this browser. You can pick another model for one chat. Local thinking preferences apply when the model supports them at chat creation. Cloud models receive the messages and files you send.",
+        recent: "Automatic (last used)",
+        thinking: "New chat thinking effort",
+        preserveHint: "Keep the model’s thinking in follow-up requests. This can use more context.",
         startingMode: "Starting mode",
         build: "Build",
         plan: "Plan",

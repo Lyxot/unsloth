@@ -10,8 +10,10 @@ import { handoffBlockedReason, handoffContextError } from "./model-handoff.ts";
 import { codingPlanDecisionReason, type CodingRunState } from "./run-session.ts";
 import { plainTitle } from "./plan-model.ts";
 import type { CodingMode, NativePlan } from "./plan-types.ts";
-import { type CodingConfigurationChange, studioConnectionBlockedReason } from "./model-selection.ts";
+import { type CodingConfigurationChange, type CodingProviderChoice, findCodingModel, studioConnectionBlockedReason } from "./model-selection.ts";
 import {
+  type CodingSelection,
+  DEFAULT_MODEL_KEY,
   MODEL_KEY,
   type Memory,
   PROJECT_KEY,
@@ -59,6 +61,7 @@ export interface CodingSessionState {
   project: string | null;
   /** The new conversation's first model, remembered likewise. */
   selection: CodingConfigurationChange | null;
+  preferredModel: CodingSelection | null;
   /** The draft choices are applied to the created chat before its first turn. */
   terminalMode: PermissionMode;
   askBeforeEdits: boolean;
@@ -120,6 +123,7 @@ export function createCodingSession(
     onOpened?: (conversation: CodingConversation) => void;
     memory?: Memory | null;
     startingMode?: () => CodingMode;
+    readCatalog?: (cwd: string | null, signal: AbortSignal) => Promise<CodingProviderChoice[]>;
     disabledProviders?: () => readonly { id: string }[];
     terminalAvailable?: () => boolean;
     setInitialPermissions?: (conversation: CodingConversation, change: PermissionChange) => Promise<string | void>;
@@ -132,6 +136,13 @@ export function createCodingSession(
     } catch {
       /* The choice still applies to this page if storage is unavailable. */
     }
+  };
+  const modelDefaults = () => {
+    const preferredModel = recall(memory, DEFAULT_MODEL_KEY, isSelection);
+    return {
+      preferredModel,
+      selection: preferredModel ?? recall(memory, MODEL_KEY, isSelection),
+    };
   };
   const initialState = (): CodingSessionState => ({
     conversations: [],
@@ -146,7 +157,7 @@ export function createCodingSession(
     openingUncertainty: null,
     draft: createInputDraft(),
     project: recall(memory, PROJECT_KEY, isProject),
-    selection: recall(memory, MODEL_KEY, isSelection),
+    ...modelDefaults(),
     autoSend: false,
     carriedGoal: null,
     terminalMode: "auto",
@@ -271,6 +282,7 @@ export function createCodingSession(
     remember(PROJECT_KEY, project);
     update({
       active: null,
+      selection: state.preferredModel ?? state.selection,
       pending: null,
       openingError: null,
       reopened: false,
@@ -567,11 +579,30 @@ export function createCodingSession(
     cwd: string | null,
     extra: { goal?: GoalDraftValues; title?: string | null } = {},
   ) {
-    const target = state.selection;
+    const target = state.active && state.preferredModel ? state.preferredModel : state.selection;
     return open(
-      () => api.createConversation(cwd, options.startingMode
-        ? { ...target, mode: options.startingMode() }
-        : target),
+      async (signal) => {
+        const configuration = target && { ...target };
+        // Some local templates expose thinking controls only while loaded.
+        if (configuration?.provider === "studio-local" && configuration.model && options.readCatalog &&
+          (configuration.reasoning || configuration.preserve_thinking !== undefined)) {
+          try {
+            const providers = await options.readCatalog(cwd, signal);
+            signal.throwIfAborted();
+            const model = findCodingModel(providers, { provider: configuration.provider, model: configuration.model })?.model;
+            if (model) {
+              if (configuration.reasoning && (model.reasoning === "unsupported" ||
+                !model.reasoning.levels.includes(configuration.reasoning))) delete configuration.reasoning;
+              if (model.preserve_thinking == null) delete configuration.preserve_thinking;
+            }
+          } catch (error) {
+            throw Object.assign(new Error(`Could not check the local model. ${errorText(error)}`), { admissionRejected: true });
+          }
+        }
+        return api.createConversation(cwd, options.startingMode
+          ? { ...configuration, mode: options.startingMode() }
+          : configuration);
+      },
       "create",
       null,
       {
@@ -644,22 +675,20 @@ export function createCodingSession(
         askBeforeEdits: cwd === state.project && state.askBeforeEdits,
       });
     },
+    setPreferredModel(preferredModel: CodingSelection | null) {
+      remember(DEFAULT_MODEL_KEY, preferredModel);
+      update({
+        preferredModel,
+        selection: preferredModel ?? recall(memory, MODEL_KEY, isSelection),
+      });
+    },
     /** A partial change keeps the rest of the remembered selection. */
     selectModel(change: CodingConfigurationChange) {
-      const selection: CodingConfigurationChange | null =
-        change.provider && change.model
-          ? { provider: change.provider, model: change.model }
-          : state.selection;
-      if (!selection) return;
-      const reasoning =
-        change.provider && change.model
-          ? change.reasoning
-          : (change.reasoning ?? state.selection?.reasoning);
-      const preserve = change.provider && change.model
-        ? change.preserve_thinking
-        : change.preserve_thinking ?? state.selection?.preserve_thinking;
-      const next = { ...selection, ...(reasoning ? { reasoning } : {}),
-        ...(preserve !== undefined ? { preserve_thinking: preserve } : {}) };
+      const current = state.selection;
+      const switching = change.provider && change.model &&
+        (current?.provider !== change.provider || current?.model !== change.model);
+      if (!switching && !current) return;
+      const next = switching ? change : { ...current, ...change };
       remember(MODEL_KEY, next);
       update({ selection: next });
     },

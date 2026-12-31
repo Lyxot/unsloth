@@ -7,6 +7,8 @@ import type { CodingConfigurationChange } from "./model-selection.ts";
 
 export const PROJECT_KEY = "unsloth_coding_project";
 export const MODEL_KEY = "unsloth_coding_model";
+export const DEFAULT_MODEL_KEY = "unsloth_coding_default_model";
+export type CodingSelection = CodingConfigurationChange & { provider: string; model: string };
 export type Memory = Pick<Storage, "getItem" | "setItem">;
 export const browserMemory = (): Memory | null => {
   try {
@@ -26,7 +28,7 @@ export function recall<T>(memory: Memory | null, key: string, valid: (v: unknown
 const text = (value: unknown) =>
   typeof value === "string" && value.length > 0;
 export const isProject = (value: unknown): value is string => text(value);
-export const isSelection = (value: unknown): value is CodingConfigurationChange =>
+export const isSelection = (value: unknown): value is CodingSelection =>
   typeof value === "object" &&
   value !== null &&
   text((value as CodingConfigurationChange).provider) &&

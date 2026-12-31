@@ -54,6 +54,12 @@ export function studioConnectionBlockedReason(
     : null;
 }
 
+export function enabledReasoning(model?: CodingModelChoice) {
+  if (!model || model.reasoning === "unsupported") return undefined;
+  if (model.default_reasoning && model.default_reasoning !== "off") return model.default_reasoning;
+  return model.reasoning.levels.find((level) => level !== "off");
+}
+
 export function findCodingModel(
   catalog: CodingProviderChoice[],
   selection: Pick<CodingConfiguration, "provider" | "model"> | null,

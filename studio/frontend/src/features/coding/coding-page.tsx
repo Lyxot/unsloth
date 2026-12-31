@@ -292,6 +292,7 @@ export function CodingPage() {
                         modelPicker: (onSendBlockedChange) => (
                           <CodingModelSelector
                             key={`folder:${project ?? ""}`}
+                            adoptResident={!state.preferredModel}
                             side="bottom"
                             onSendBlockedChange={onSendBlockedChange}
                             readCatalog={(_, signal) =>
