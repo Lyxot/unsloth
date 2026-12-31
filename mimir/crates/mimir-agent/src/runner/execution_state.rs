@@ -22,6 +22,7 @@ pub(super) fn assemble(
     agent: &Agent,
     execution: &ExecutionController,
     request_messages: &[Message],
+    used_prompt_tokens: u64,
 ) -> Vec<ContractBlock> {
     let goal = agent
         .runtime
@@ -36,7 +37,7 @@ pub(super) fn assemble(
                 .then(|| "Git: working directory is not in a Git worktree".to_string()),
         ),
         ("status", status_fact(agent, request_messages)),
-        ("context", context_fact(agent, request_messages)),
+        ("context", context_fact(agent, used_prompt_tokens)),
         ("shell", shell_fact(agent)),
         ("terminals", terminals_fact(agent)),
         ("validation", validation_fact(agent)),
@@ -336,11 +337,8 @@ pub(super) fn display_path(path: &Path, working_dir: &Path) -> String {
 }
 
 /// Tenth-of-window bands keep this fact from being resent on every request.
-fn context_fact(agent: &Agent, messages: &[Message]) -> Option<String> {
-    let window = agent.window();
-    let context_window = window.tokens;
-    let used = crate::context_analyzer::reconcile_projected_prompt_tokens(messages, window)
-        .used_prompt_tokens;
+fn context_fact(agent: &Agent, used: u64) -> Option<String> {
+    let context_window = agent.window().tokens;
     (used > 0 && context_window > 0).then(|| {
         let band = used.saturating_mul(10) / context_window * 10;
         format!("Context: about {band}% of the {context_window}-token window used")

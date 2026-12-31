@@ -209,7 +209,20 @@ pub fn analyze_context(
     messages: &[Message],
     context_window: impl Into<ContextWindow>,
 ) -> ContextAnalysis {
-    let context_window = context_window.into();
+    analyze_context_messages(
+        system_prompt,
+        tool_defs_json,
+        messages,
+        context_window.into(),
+    )
+}
+
+pub(crate) fn analyze_context_messages<'a>(
+    system_prompt: Option<&str>,
+    tool_defs_json: Option<&str>,
+    messages: impl IntoIterator<Item = &'a Message>,
+    context_window: ContextWindow,
+) -> ContextAnalysis {
     let estimate = |text: &str| estimate_tokens(text, context_window);
     let system_prompt_tokens = system_prompt.map_or(0, estimate);
     let tool_definitions_tokens = tool_defs_json.map_or(0, estimate);

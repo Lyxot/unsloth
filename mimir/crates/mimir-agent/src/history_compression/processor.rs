@@ -945,7 +945,7 @@ impl HistoryProcessor {
         let snapshot = load_snapshot(memory, agent.session_id()).await?;
         let load = load_started.elapsed();
         if !crate::history_compression::checkpoint_input_pressure(
-            projected_prompt_tokens(&snapshot, agent.window()),
+            projected_prompt_usage(agent, &snapshot).used_prompt_tokens,
             agent.window(),
         ) {
             return Ok(());
@@ -1003,15 +1003,10 @@ impl HistoryProcessor {
             return Ok(());
         };
         let snapshot = load_snapshot(memory, agent.session_id()).await?;
-        let prospective_tokens = crate::context_analyzer::analyze_context(
-            None,
-            None,
-            std::slice::from_ref(prospective_user_message),
-            agent.window(),
-        )
-        .total_tokens;
+        let (_, usage) =
+            agent.projected_context(&snapshot.model_messages, Some(prospective_user_message));
         if !crate::history_compression::checkpoint_input_pressure(
-            projected_prompt_tokens(&snapshot, agent.window()).saturating_add(prospective_tokens),
+            usage.used_prompt_tokens,
             agent.window(),
         ) {
             return Ok(());
@@ -1331,7 +1326,7 @@ impl HistoryProcessor {
         let before = load_snapshot(memory(agent)?, agent.session_id()).await?;
         let context_window =
             agent.model_context_window(agent.model.model.as_deref().unwrap_or_default());
-        let before_tokens = projected_prompt_tokens(&before, agent.window());
+        let before_tokens = projected_prompt_usage(agent, &before).used_prompt_tokens;
         // `terminal_candidate` returns BelowFloor only for automatic checkpoints; manual compression forces the rewrite.
         let PreparedCandidate::Ready(prepared) = self
             .prepared_checkpoint(agent, SessionCompactionTrigger::Manual, &cancellation)
@@ -1376,7 +1371,7 @@ impl HistoryProcessor {
         )
         .await?;
 
-        let usage = projected_prompt_usage(&projection, agent.window());
+        let usage = projected_prompt_usage(agent, &projection);
         emit(
             &event_tx,
             &SessionEvent::Context(ContextEvent::Projection {
@@ -1386,7 +1381,7 @@ impl HistoryProcessor {
             }),
         );
         Ok(crate::HistoryCompressionOutcome::Applied {
-            used_prompt_tokens: projected_prompt_tokens(&projection, agent.window()),
+            used_prompt_tokens: usage.used_prompt_tokens,
             projection,
         })
     }
@@ -1672,7 +1667,7 @@ fn finish_applied_checkpoint(
     );
     let context_window =
         agent.model_context_window(agent.model.model.as_deref().unwrap_or_default());
-    let usage = projected_prompt_usage(&projection, agent.window());
+    let usage = projected_prompt_usage(agent, &projection);
     emit(
         event_tx,
         &SessionEvent::Context(ContextEvent::Projection {
@@ -1689,20 +1684,10 @@ fn finish_applied_checkpoint(
 }
 
 fn projected_prompt_usage(
+    agent: &Agent,
     snapshot: &SessionProjectionSnapshot,
-    context_window: crate::context_analyzer::ContextWindow,
 ) -> crate::context_analyzer::PromptTokenUsage {
-    crate::context_analyzer::reconcile_projected_prompt_tokens(
-        &snapshot.model_messages,
-        context_window,
-    )
-}
-
-fn projected_prompt_tokens(
-    snapshot: &SessionProjectionSnapshot,
-    context_window: crate::context_analyzer::ContextWindow,
-) -> u64 {
-    projected_prompt_usage(snapshot, context_window).used_prompt_tokens
+    agent.projected_context(&snapshot.model_messages, None).1
 }
 
 fn checkpoint_eligible(
