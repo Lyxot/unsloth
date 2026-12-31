@@ -10,6 +10,9 @@ use serde_json::{Map, Value};
 /// User-message details key for exact selected mention byte ranges.
 pub const USER_SELECTED_MENTION_RANGES_KEY: &str = "selected_mention_ranges";
 
+/// A direct shell command stores its model-facing output in a user message.
+pub const USER_DIRECT_SHELL_KEY: &str = "direct_shell";
+
 /// Lists delivered plugin notices as `[{plugin, key, title}]`, without the notice bodies.
 pub const USER_PLUGIN_NOTICES_KEY: &str = "pluginNotices";
 

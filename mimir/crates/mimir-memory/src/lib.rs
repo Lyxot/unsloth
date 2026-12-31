@@ -28,8 +28,9 @@ pub use append::{
 pub use delegation::DelegationStore;
 #[doc(inline)]
 pub use jsonl::{
-    JsonlSessionStore, SessionCheckpointError, SessionCheckpointOutcome, SessionCheckpointResult,
-    SessionDiscovery, SessionFileDiagnostic, SessionListRequest, SessionListing,
+    ConversationSearch, JsonlSessionStore, SessionCheckpointError, SessionCheckpointOutcome,
+    SessionCheckpointResult, SessionDiscovery, SessionFileDiagnostic, SessionListRequest,
+    SessionListing,
 };
 #[doc(inline)]
 pub use lease::SessionLease;

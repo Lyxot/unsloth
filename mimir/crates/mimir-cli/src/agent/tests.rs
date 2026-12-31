@@ -709,6 +709,20 @@ fn mimir_tool_catalog_names_match_product_contract_and_vision_capability() {
     let interactive = tool_view_for_test(&session, true, false, false, None);
     let headless = tool_view_for_test(&session, false, false, false, None);
     let vision = tool_view_for_test(&session, true, true, false, None);
+    let snapshot = headless.snapshot();
+    let search = snapshot.get("search_conversation").unwrap().descriptor();
+    assert_eq!(search.permission_level(), PermissionLevel::ReadOnly);
+    assert!(
+        search
+            .validate_input(&serde_json::json!({"query":"ink"}))
+            .is_ok()
+    );
+    for invalid in [
+        serde_json::json!({"query":"ink", "session_id":"other"}),
+        serde_json::json!({"query":"x".repeat(129)}),
+    ] {
+        assert!(search.validate_input(&invalid).is_err());
+    }
 
     let interactive_names = interactive
         .snapshot()
@@ -731,6 +745,7 @@ fn mimir_tool_catalog_names_match_product_contract_and_vision_capability() {
         mimir_tools::tool_names::EDIT_FILE,
         mimir_tools::tool_names::GLOB,
         mimir_tools::tool_names::GREP,
+        "search_conversation",
         mimir_tools::tool_names::SHELL,
         mimir_tools::tool_names::WEB_FETCH,
         mimir_tools::tool_names::WEB_SEARCH,
@@ -761,7 +776,7 @@ fn mimir_tool_catalog_names_match_product_contract_and_vision_capability() {
     assert_eq!(vision_names, expected_vision);
 }
 
-fn subagent_catalog_excludes_goal_tools() {
+fn subagent_catalog_excludes_root_tools() {
     let session = SessionConfig::with_id(tempfile::tempdir().unwrap().path(), "session-a");
     let runs = crate::subagents::runs::SubagentRuns::new(
         session.id.clone(),
@@ -785,6 +800,7 @@ fn subagent_catalog_excludes_goal_tools() {
     assert!(visible.contains(&mimir_tools::tool_names::WRITE_FILE.to_string()));
     assert!(!visible.contains(&mimir_tools::tool_names::UPDATE_GOAL.to_string()));
     assert!(!visible.contains(&mimir_tools::tool_names::FINISH_GOAL.to_string()));
+    assert!(!visible.iter().any(|name| name == "search_conversation"));
 }
 
 fn mimir_tool_contract_tiers_have_exact_membership() {
@@ -812,6 +828,7 @@ fn mimir_tool_contract_tiers_have_exact_membership() {
         mimir_tools::tool_names::WRITE_FILE,
         mimir_tools::tool_names::GLOB,
         mimir_tools::tool_names::GREP,
+        "search_conversation",
         mimir_tools::tool_names::WEB_FETCH,
         mimir_tools::tool_names::WEB_SEARCH,
         mimir_tools::tool_names::UPDATE_STATUS,
@@ -840,6 +857,65 @@ fn mimir_tool_contract_tiers_have_exact_membership() {
     assert_eq!(detailed, expected_detailed);
 }
 
+#[tokio::test]
+async fn conversation_search_execute_quotes_stored_turns_and_bounds_output() {
+    use super::conversation::{History, SearchConversationTool};
+    use mimir_memory::{JsonlSessionStore, SessionAppendItem, SessionAppendParent};
+    use mimir_tools::{Tool, ToolContext, ToolRetryPolicy, ToolRuntimeState};
+    use mimir_types::Message;
+    use serde_json::{Value, json};
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().canonicalize().unwrap();
+    let ctx = ToolContext {
+        working_dir: dir.clone(),
+        session_id: "current".into(),
+        cancel_token: Default::default(),
+        tool_call_id: None,
+        invocation_id: None,
+        invocation_deadline: None,
+        session_mode: mimir_types::SessionMode::Plan,
+        tool_runtime: ToolRuntimeState::new(),
+        extensions: Default::default(),
+    };
+    let search = |query: &str| SearchConversationTool.execute(json!({"query":query}), &ctx);
+    let unavailable = search("ink").await;
+    assert!(unavailable.is_error && unavailable.retry_policy == ToolRetryPolicy::Unavailable);
+
+    let store = Arc::new(JsonlSessionStore::new(dir));
+    let query = "🔎".repeat(128);
+    let padding = "\n".repeat(150);
+    let prompt = format!("{padding}Ask \"{query}\"{padding}");
+    let reply = format!("{padding}Saw \"{query}\"{padding}");
+    let messages = [
+        Message::user(&prompt),
+        Message::assistant(&reply),
+        Message::user(&prompt),
+        Message::assistant(&reply),
+    ];
+    store
+        .append_entries(
+            &ctx.session_id,
+            SessionAppendParent::Active,
+            &messages.map(SessionAppendItem::Message),
+        )
+        .await
+        .unwrap();
+    ctx.extensions.insert(History(store));
+    let blank = search("  ").await;
+    assert!(blank.is_error && blank.retry_policy == ToolRetryPolicy::ContractRejected);
+
+    let result = search(&query).await;
+    assert!(!result.is_error && result.content.len() <= 4096);
+    let lines = result.content.lines().collect::<Vec<_>>();
+    assert!(lines[0].starts_with("Quoted conversation history"));
+    let row = |i: usize| serde_json::from_str::<Value>(lines[i]).unwrap();
+    assert_eq!(row(1), json!({"role":"assistant","text":reply}));
+    assert_eq!(row(2), json!({"role":"user","text":prompt}));
+    assert_eq!(row(3), row(1));
+    assert!(lines[4].starts_with("Search limit reached."));
+}
+
 #[test]
 fn agent_tool_contract_matrix() {
     let cases: [(&str, fn()); 7] = [
@@ -864,8 +940,8 @@ fn agent_tool_contract_matrix() {
             mimir_tool_catalog_names_match_product_contract_and_vision_capability,
         ),
         (
-            "subagent_catalog_excludes_goal_tools",
-            subagent_catalog_excludes_goal_tools,
+            "subagent_catalog_excludes_root_tools",
+            subagent_catalog_excludes_root_tools,
         ),
         (
             "mimir_tool_contract_tiers_have_exact_membership",

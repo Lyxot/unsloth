@@ -4,6 +4,7 @@
 
 mod append;
 mod checkpoint;
+mod conversation;
 mod discovery;
 mod fork;
 mod mutation;
@@ -49,6 +50,7 @@ pub struct SessionListing {
     pub diagnostics: Vec<SessionFileDiagnostic>,
     pub next_cursor: Option<String>,
 }
+pub use conversation::ConversationSearch;
 pub use discovery::{SessionDiscovery, SessionListRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
