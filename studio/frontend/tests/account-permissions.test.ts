@@ -238,8 +238,12 @@ for (const [name, capability] of [
     assert.deepEqual(ui.changes, ["off"]);
     assert.deepEqual(ui.popups, []);
     // The row holds its icon and the label/description column only: no "not available" line.
-    const [, column] = off.props.children as [StubElement, StubElement];
-    assert.equal((column.props.children as unknown[]).length, 2);
+    const [content] = off.props.children as StubElement[];
+    const row = (content.type as (props: unknown) => StubElement)(content.props);
+    const [, column] = row.props.children as [StubElement, StubElement];
+    assert.deepEqual((column.props.children as StubElement[]).map((line) => line.props.children), [
+      "settings.general.permissions.names.off", "permissionMenu.descriptions.off",
+    ]);
   });
 }
 
