@@ -15,10 +15,10 @@ export const INT8_ATTENTION_OPTIONS: [Int8AttentionChoice, string][] = [
 ];
 
 export const INT8_ATTENTION_HINT =
-  "Unsloth's INT8 attention kernel. Auto turns it on where it is measured accurate and faster for this model and GPU (for example MiniMax-H3 video, FLUX, Wan, Qwen-Image-2.1). On engages it wherever it passes the accuracy check. Off keeps the attention selected above. SageAttention (INT8) stays a separate choice in the Attention select.";
+  "Studio's INT8 attention kernel. Auto turns it on where it is measured accurate and faster for this model and GPU (for example MiniMax-H3 video, FLUX, Wan, Qwen-Image-2.1). On engages it wherever it passes the accuracy check. Off keeps the attention selected above. SageAttention (INT8) stays a separate choice in the Attention select.";
 
 export const ATTENTION_SELECT_HINT =
-  "Attention kernel. Auto upgrades to cuDNN fused attention on NVIDIA when a speed profile is active. sage is SageAttention 2, one INT8 attention option (without a local install Unsloth fetches the Hugging Face kernels-hub build, which runs on Ampere, Ada and Hopper GPUs, and any other GPU keeps the default): fast (10-40%) but can black-frame some families (Qwen, Wan), so it never engages automatically. Unsloth's own INT8 attention kernel is the separate INT8 attention control below.";
+  "Attention kernel. Auto upgrades to cuDNN fused attention on NVIDIA when a speed profile is active. sage is SageAttention 2, one INT8 attention option (without a local install Unsloth fetches the Hugging Face kernels-hub build, which runs on Ampere, Ada and Hopper GPUs, and any other GPU keeps the default): fast (10-40%) but can black-frame some families (Qwen, Wan), so it never engages automatically. Studio's own INT8 attention kernel is the separate INT8 attention control below.";
 
 /** Null leaves the select alone; a declined "on" snaps to "off". */
 export function int8AttentionSelection(

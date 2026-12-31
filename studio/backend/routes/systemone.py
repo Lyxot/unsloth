@@ -175,7 +175,7 @@ async def system_one(
             raise _error(
                 403,
                 "permission_error",
-                "Only the Unsloth owner can pick a Decision API model other than the configured one.",
+                "Only the Studio owner can pick a Decision API model other than the configured one.",
             )
     if checkpoint is None:
         raise _error(400, "api_usage_error", f"Unknown model: {payload.model}")

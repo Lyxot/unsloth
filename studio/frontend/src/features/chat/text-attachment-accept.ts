@@ -913,7 +913,7 @@ function unsupportedCharsetError(
 ): UndecodableTextError {
   return new UndecodableTextError(
     fileName,
-    `It declares charset "${charset}", which Unsloth can't decode.`,
+    `It declares charset "${charset}", which this browser has no decoder for.`,
   );
 }
 

@@ -618,7 +618,7 @@ function genStepLabel(p: VideoGenerateProgress, hasAudio: boolean): string {
 }
 
 const CLIP_LOST =
-  "This clip has ended. Unsloth was restarted while making it, or it was archived or deleted.";
+  "This clip has ended. Studio was restarted while making it, or it was archived or deleted.";
 
 const wholeStep = (p: VideoGenerateProgress | null) => p;
 const timeLeft = (p: VideoGenerateProgress | null) => (p?.eta_seconds ? formatEta(p.eta_seconds) : null);
@@ -899,7 +899,7 @@ async function installCosmosGuardrail(): Promise<void> {
   const id = "cosmos-guardrail-install";
   toast.loading("Installing cosmos-guardrail", {
     id,
-    description: "Adding NVIDIA's guardrail package to Unsloth's environment. Nothing already installed changes.",
+    description: "Adding NVIDIA's guardrail package to Studio's environment. Nothing already installed changes.",
   });
   try {
     const result = await runGuardrailInstall(
@@ -4073,7 +4073,7 @@ function VideoGenerator({
       const rest = partlyTaken(runs, taken);
       if (rest) setRuns(runs - taken);
       if (isUnanswered(err)) {
-        toast.error("Unsloth did not answer, so this clip may or may not have started", {
+        toast.error("Studio did not answer, so this clip may or may not have started", {
           description: [
             rest,
             "Check your connection, then press Generate again: a clip it already took is not made twice.",

@@ -10283,7 +10283,7 @@ export function createOpenAIStreamAdapter(
                 : externalProvider?.compactionMode === "rolling"
                   ? "Drop oldest turns only drops turns once the chat is full. Pick Reset to latest turn or Summarize older turns for this provider to compact on demand."
                   : externalProvider?.compactionMode === "checkpoint"
-                    ? "Compaction needs the conversation archive and a model that can use Unsloth's tools."
+                    ? "Compaction needs the conversation archive and a model that can use Studio's tools."
                     : "There was nothing before your latest message to summarize.",
             });
           }

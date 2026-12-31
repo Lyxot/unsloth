@@ -56,7 +56,7 @@ export const en = {
     conversation: "Conversation preview",
     prompt: "What would you like to explore?",
     response: "Your conversation stays clear over the wallpaper.",
-    storageError: "Could not save the wallpaper. Check the available local storage.",
+    storageError: "Could not save the wallpaper. Check available browser storage.",
     fileError: "Choose a JPEG, PNG or WebP image under 20 MiB.",
     dimensionsError: "Choose an image smaller than 40 megapixels.",
     decodeError: "Could not decode this image. Try another file.",
@@ -2853,7 +2853,7 @@ export const en = {
         sttModelNoResults: "No Whisper models found",
         sttModelInvalid: "This repository cannot be used for dictation",
         sttModelFailed: "Could not load the STT model",
-        sttModelUnsupported: "Recording is unavailable here",
+        sttModelUnsupported: "Recording is not supported in this browser",
         sttChecking: "Checking…",
         sttOnDemand: "Downloaded",
         sttLoadingModel: "Loading model…",
@@ -2862,7 +2862,7 @@ export const en = {
         sttUnavailable:
           "Not installed on this server. Run `unsloth studio update` to enable local dictation.",
         sttWhisperCppPending:
-          "whisper.cpp is not installed yet, so dictation runs on Transformers. Unsloth installs it in the background as soon as a version fits.",
+          "whisper.cpp is not installed yet, so dictation runs on Transformers. Studio installs it in the background as soon as a version fits.",
         sttWhisperCppMissing:
           "whisper.cpp is not installed, so dictation runs on Transformers.",
         sttWhisperCppIncomplete:
@@ -2870,7 +2870,7 @@ export const en = {
         sttWhisperCppRepair:
           "Run `unsloth studio update` to repair it.",
         sttWhisperCppFailed:
-          "whisper.cpp failed, so dictation runs on Transformers until Unsloth restarts.",
+          "whisper.cpp failed, so dictation runs on Transformers until Studio restarts.",
         sttRetry: "Retry",
         sttDownloadChecking: "Checking download status…",
         sttNotDownloaded: "Not downloaded",
@@ -2906,7 +2906,7 @@ export const en = {
         micAccessBlockedDesktop:
           "Microphone access was blocked. Try again and choose Allow, or enable the microphone in your system privacy settings.",
         micAccessUnsupported:
-          "Microphone access is unavailable here.",
+          "Microphone access is not supported in this browser or context.",
         systemDefault: "System default",
         savedMicDisconnected: "Saved microphone (not connected)",
         languageLabel: "Dictation language",
@@ -3008,7 +3008,7 @@ export const en = {
         preparingAction: "Generating…",
         stopAction: "Stop",
         ttsLabel: "Text to speech",
-        notSupported: "Unavailable here",
+        notSupported: "Not supported in this browser",
       },
     },
     general: {
@@ -8261,7 +8261,7 @@ export const en = {
     stepInstallNpm: "Or with Node.js:",
     stepInstallOther: "Other ways to install",
     stepSignIn: "Configure the provider",
-    stepSignInHelp: "Set credentials before starting Unsloth Studio.",
+    stepSignInHelp: "Set credentials before starting Studio.",
     stepCheck: "Check again",
     stepCheckHelp: "Rechecks when you come back.",
     sdkMissing: "The Claude Agent SDK is missing.",
@@ -8507,7 +8507,7 @@ export const en = {
       waitingForImages: "Waiting for dropped images",
       waitingForPhoto: "Getting your photo ready…",
       editedPhotoNotKept:
-        "Unsloth can't save your edited photo. Send the message before you reload the page, or attach the photo again later.",
+        "This browser can't keep your edited photo. Send the message before you reload the page, or attach the photo again later.",
       waitingForAudio: "Waiting for dropped audio",
       waitingForVideo: "Waiting for dropped video",
       waitingForSettings: "Loading this chat's settings",

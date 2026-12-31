@@ -380,7 +380,7 @@ export const OnDeviceFoldersDialog = memo(function OnDeviceFoldersDialog({
               </p>
               {isOwner && browserDownloadDir ? (
                 <p className="mt-1.5 text-ui-10p5 text-muted-foreground">
-                  Downloads from this device go to{" "}
+                  Downloads from this browser go to{" "}
                   <span
                     className="font-mono text-foreground"
                     title={browserDownloadDir}

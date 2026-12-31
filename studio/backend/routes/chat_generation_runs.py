@@ -237,7 +237,7 @@ def _admit_saved_connection(raw: dict[str, Any], request: Request | None) -> Non
     ):
         raise HTTPException(
             status_code = 403,
-            detail = "Claude Agent is available only to the installation owner in the Unsloth UI.",
+            detail = "Claude Agent is available only to the installation owner in the Studio UI.",
         )
     account_access.require_connection_model_allowed(provider, external_model)
 

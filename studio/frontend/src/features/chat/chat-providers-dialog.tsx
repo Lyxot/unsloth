@@ -2631,7 +2631,7 @@ export function ChatProvidersSettings({
                   className="text-xs text-muted-foreground"
                 >
                   Refresh once on connect and after a disconnect while Unsloth is open.
-                  New model IDs are enabled automatically. Saved on this device.
+                  New model IDs are enabled automatically. Saved in this browser.
                 </p>
               </div>
               <Switch
@@ -2659,7 +2659,7 @@ export function ChatProvidersSettings({
                 >
                   {newModelCheckDraft === "off"
                     ? "New models stay unticked."
-                    : "New models are ticked for you. Saved on this device."}
+                    : "New models are ticked for you. Saved in this browser."}
                 </p>
               </div>
               <Select
@@ -3348,7 +3348,7 @@ export function ChatProvidersSettings({
                       ? "Everything before the latest turn leaves the model's context at once, as on a local model, with no summary call. Search conversation brings it back word for word."
                       : compactionModeDraft === "provider"
                         ? compactingProvider === "OpenAI"
-                          ? "OpenAI compacts older turns for this model and connection. If you switch, Unsloth uses the saved chat to start again. If compaction fails, Unsloth writes a summary."
+                          ? "OpenAI compacts older turns for this model and connection. If you switch, Studio uses the saved chat to start again. If compaction fails, Unsloth writes a summary."
                           : "Claude compacts the older turns itself. Unsloth writes a summary instead if this fails or the model can't do it."
                         : "The same model writes a summary of the older turns; the recent ones stay as they are."}
                 </p>

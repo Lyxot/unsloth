@@ -595,7 +595,7 @@ export class StudioModelDictationAdapter implements DictationAdapter {
 
   listen(): StudioDictationSession {
     if (!StudioModelDictationAdapter.isSupported()) {
-      throw new Error("Recording is unavailable here.");
+      throw new Error("Recording is not supported in this browser.");
     }
 
     // Pin model, language and chat so mid-session changes cannot affect later segments.

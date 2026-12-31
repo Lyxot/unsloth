@@ -147,7 +147,7 @@ export class StudioDictationAdapter implements DictationAdapter {
     const clipTarget = audioClipTargets.get(threadId);
     if (clipTarget && micRecordsForModel(threadId)) {
       if (!PcmRecorder.isSupported()) {
-        throw new Error("Voice recording is unavailable here.");
+        throw new Error("Voice recording is not supported in this browser.");
       }
       const { params, models, modelLoading, pendingAudioBase64 } =
         useChatRuntimeStore.getState();
@@ -180,8 +180,8 @@ export class StudioDictationAdapter implements DictationAdapter {
       }
       throw new Error(
         dictationEngine === "custom"
-          ? "Voice recording is unavailable here."
-          : "Local model dictation is unavailable here.",
+          ? "Voice recording is not supported in this browser."
+          : "Local model dictation is not supported in this browser.",
       );
     }
     if (StudioWebSpeechDictationAdapter.isSupported()) {
@@ -190,7 +190,7 @@ export class StudioDictationAdapter implements DictationAdapter {
         language: this.language,
       }).listen();
     }
-    throw new Error("Browser dictation is unavailable here.");
+    throw new Error("Browser dictation is not supported in this browser.");
   }
 }
 
@@ -218,7 +218,7 @@ export function notifyStudioDictationUnavailable(
     return;
   }
   if (usesRecordedAudio(dictationEngine)) {
-    toast.error("Voice recording isn't available here.");
+    toast.error("Voice recording isn't available in this browser.");
     return;
   }
   void offerLocalDictation();
@@ -245,7 +245,7 @@ async function offerLocalDictation(): Promise<void> {
       setDictationEngine("model");
       toast.success("Switched to local transcription.", {
         description:
-          "Voice typing isn't available here. Press the mic again to dictate.",
+          "Voice typing isn't available in this browser. Press the mic again to dictate.",
       });
       return;
     }

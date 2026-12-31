@@ -30,7 +30,7 @@ const MAX_SENT_CHARS = 30 * 1024 * 1024;
 
 function context(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("Unsloth couldn't open the picture for editing.");
+  if (!ctx) throw new Error("This browser could not open the picture for editing.");
   return ctx;
 }
 
@@ -77,7 +77,7 @@ export async function croppedPicture(blob: Blob, ratio: number, center: Point): 
 
 export const toBlob = (canvas: HTMLCanvasElement, type: string, quality = 0.92): Promise<Blob> =>
   new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Unsloth couldn't save the picture."))), type, quality),
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("This browser could not save the picture."))), type, quality),
   );
 
 /** The same bytes as `toDataURL`, which stops the page until a large picture is encoded. */

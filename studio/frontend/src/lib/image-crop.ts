@@ -213,7 +213,7 @@ export function rasterizeReferenceImageCrop(
   canvas.height = output.height;
   const context = canvas.getContext("2d");
   if (!context)
-    throw new Error("Unsloth couldn't start the crop canvas.");
+    throw new Error("This browser could not start the crop canvas.");
   context.drawImage(
     source,
     crop.x,
@@ -227,7 +227,7 @@ export function rasterizeReferenceImageCrop(
   );
   const dataUrl = canvas.toDataURL("image/png");
   if (!dataUrl.startsWith("data:image/png;base64,")) {
-    throw new Error("Unsloth couldn't export the cropped picture.");
+    throw new Error("This browser could not export the cropped picture.");
   }
   return dataUrl;
 }

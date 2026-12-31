@@ -199,7 +199,7 @@ export function EditorMcpSetup({ editorId, servers, onBusyChange, onClose }: {
       </div>
       {!config?.is_enabled && <p className="text-sm leading-relaxed text-muted-foreground">
         {hosted
-          ? `Connect to ${copy.name} on this Unsloth host to build and inspect a ${sceneName} in this chat.`
+          ? `Connect to ${copy.name} on this Studio host to build and inspect a ${sceneName} in this chat.`
           : `Unsloth connects to the MCP server that the ${copy.name} add-on runs on this computer.`}
       </p>}
       {config?.installed === false && !config.is_enabled && (

@@ -229,14 +229,14 @@ async def start(
     _require_provider(provider_id, via_api_key, allow_new = True)
     if sys.version_info < (3, 11):
         raise HTTPException(
-            503, "GitHub Copilot subscriptions require Unsloth running on Python 3.11 or newer."
+            503, "GitHub Copilot subscriptions require Studio running on Python 3.11 or newer."
         )
     client_id = _client_id()
     if not client_id:
         raise HTTPException(
             503,
-            "GitHub Copilot sign-in is unavailable in this Unsloth build. "
-            "Ask your Unsloth Studio administrator to configure the OAuth app.",
+            "GitHub Copilot sign-in is unavailable in this Studio build. "
+            "Ask your Studio administrator to configure the OAuth app.",
         )
     result = await _github_post("login/device/code", {"client_id": client_id})
     if not all(result.get(key) for key in ("device_code", "user_code", "expires_in")):

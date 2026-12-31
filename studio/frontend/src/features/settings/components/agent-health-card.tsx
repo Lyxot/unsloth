@@ -58,7 +58,7 @@ export function AgentHealthCard({
                 : "size-1.5 rounded-full bg-muted-foreground"
             }
           />
-          Unsloth Studio ·{" "}
+          Studio ·{" "}
           {status === undefined
             ? t("common.loading")
             : status === null

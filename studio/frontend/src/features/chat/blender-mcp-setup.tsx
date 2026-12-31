@@ -197,7 +197,7 @@ export function BlenderMcpSetup({ servers, disabled, onBusyChange, onClose }: {
             <li>Drag it in again and confirm the add-on installation. Or, after adding the repository, search <strong className="font-medium text-foreground">MCP</strong> in Preferences → Get Extensions.</li>
           </ol>
           <p>{config?.hosted
-            ? "Start the add-on bridge on the Unsloth host at 127.0.0.1:9876, keep Blender open, then test the connection above."
+            ? "Start the add-on bridge on the Studio host at 127.0.0.1:9876, keep Blender open, then test the connection above."
             : "Enable the add-on, keep Blender open, then test the connection above."}</p>
           <p>The live viewport in chat is a separate add-on: open <strong className="font-medium text-foreground">Editor preview</strong> and pair it. Scene edits from chat do not need it.</p>
         </div>

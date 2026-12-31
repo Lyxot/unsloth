@@ -6926,7 +6926,7 @@ async def start_sandbox_prepare(
             status_code = 403,
             detail = (
                 "Prepare this PC from the computer running Unsloth: the Windows administrator "
-                "prompt appears there."
+                "prompt appears there, not in this browser."
             ),
         )
     if sys.platform != "win32":
@@ -7012,7 +7012,7 @@ async def start_sandbox_setup(
             status_code = 403,
             detail = (
                 "Set up the sandbox from the computer running Unsloth: the password or administrator "
-                "prompt appears there."
+                "prompt appears there, not in this browser."
             ),
         )
     platform_operations = (

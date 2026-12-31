@@ -1683,7 +1683,7 @@ async def fetch_paid_video_again(
     if not hosted_video_jobs.fetch_again(current_account_id(), body.video_id):
         raise HTTPException(
             status_code = 409,
-            detail = "Unsloth can't check this clip right now. Restart Unsloth Studio and try again.",
+            detail = "Studio cannot ask for this clip now. Restart Studio, then look again.",
         )
     return {"video_id": body.video_id}
 

@@ -305,7 +305,7 @@ def _refuse_claude_agent_via_api_key(http_request: Request | None, provider_type
     if _request_has_api_key(http_request):
         raise HTTPException(
             status_code = 403,
-            detail = "Claude Agent is available only to the installation owner in the Unsloth UI.",
+            detail = "Claude Agent is available only to the installation owner in the Studio UI.",
         )
 
 

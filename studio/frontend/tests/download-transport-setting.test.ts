@@ -159,7 +159,7 @@ test("Xet cannot be chosen before its availability is known", () => {
 });
 
 test("a failed install-wide write is reported, not just logged", () => {
-  assert.match(PREFERENCE, /Saved on this device only\./);
+  assert.match(PREFERENCE, /Saved for this browser, but not for this install\./);
 });
 
 test("the transport row is reachable from Settings search", () => {

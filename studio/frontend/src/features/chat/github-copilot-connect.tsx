@@ -89,7 +89,7 @@ export function GitHubCopilotConnect({
         if (result.status === "expired") throw new Error("The code expired. Sign in again for a new one.");
         if (result.status === "denied") throw new Error("GitHub sign-in was declined. You can try again.");
         const connectedId = result.provider_id ?? id;
-        if (!connectedId) throw new Error("Unsloth did not return the new connection.");
+        if (!connectedId) throw new Error("Studio did not return the new connection.");
         pendingFlow.current = null;
         setLoadingModels(true);
         await changed.current(connectedId, true);

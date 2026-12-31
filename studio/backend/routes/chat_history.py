@@ -1745,7 +1745,7 @@ def _require_ui_for_project_skills() -> None:
 def _require_instructions_owner() -> None:
     if not is_owner_context() or via_api_key_context():
         raise HTTPException(
-            status_code = 403, detail = "Choose the file in the owner's Unsloth session."
+            status_code = 403, detail = "Choose the file in the owner's Studio session."
         )
 
 

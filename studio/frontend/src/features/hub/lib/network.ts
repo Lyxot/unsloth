@@ -275,7 +275,7 @@ export function classifyFetchFailure(
     if (isNavigatorOffline()) {
       return {
         kind: "browser-offline",
-        message: "This device appears to be offline.",
+        message: "This browser reports no network connection.",
         origin,
         retryable: true,
       };

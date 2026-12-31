@@ -2311,7 +2311,7 @@ test("an unsupported charset is refused however many others sit beside it", asyn
       ],
       "contact.vcf",
     );
-  const message = /declares charset "UTF-7", which Unsloth can't decode/;
+  const message = /declares charset "UTF-7", which this browser has no decoder for/;
   await assert.rejects(readTextAttachment(card("")), (error: Error) => {
     assert.match(error.message, message);
     return true;
