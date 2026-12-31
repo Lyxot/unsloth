@@ -2,6 +2,7 @@
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
 import type { InferenceStatusResponse } from "@/features/chat";
+import type { ProjectMemoryMode } from "@/features/chat/types";
 import type { ApiModelOverride } from "@/features/model-picker";
 import { parseJsonOrThrow } from "@/lib/inference-response";
 import { revokeCodingAccess } from "@/features/auth/coding-access";
@@ -239,16 +240,31 @@ export async function readChatGit(id: string): Promise<CodingChatGit | null> {
   return chatGit(await response.json());
 }
 
-export async function requestCodingMemory(id: string, threadEnabled?: boolean) {
+export type CodingMemoryChange =
+  | { thread_enabled: boolean }
+  | { project_mode: ProjectMemoryMode; project_id: string };
+
+type CodingMemoryStatus = {
+  enabled: boolean;
+  threadEnabled: boolean;
+  available: boolean;
+  projectMode: ProjectMemoryMode | null;
+  projectId: string | null;
+};
+
+export async function requestCodingMemory(
+  id: string,
+  change?: CodingMemoryChange,
+): Promise<CodingMemoryStatus> {
   const response = await codingRequest(
     `/conversations/${encodeURIComponent(id)}/memory`,
-    threadEnabled === undefined
-      ? { cache: "no-store" }
-      : {
+    change
+      ? {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ thread_enabled: threadEnabled }),
-        },
+          body: JSON.stringify(change),
+        }
+      : { cache: "no-store" },
   );
   const data: unknown = await response.json();
   if (
@@ -257,7 +273,22 @@ export async function requestCodingMemory(id: string, threadEnabled?: boolean) {
     typeof data.thread_enabled !== "boolean" ||
     typeof data.available !== "boolean"
   ) throw new Error("Invalid Code memory status.");
-  return { enabled: data.enabled, threadEnabled: data.thread_enabled, available: data.available };
+
+  const projectMode = data.project_mode ?? null;
+  const projectId = data.project_id ?? null;
+  if (
+    (projectMode !== null && projectMode !== "default" && projectMode !== "project_only" && projectMode !== "off") ||
+    (projectId !== null && typeof projectId !== "string") ||
+    (projectMode === null) !== (projectId === null)
+  ) throw new Error("Invalid Code project memory status.");
+
+  return {
+    enabled: data.enabled,
+    threadEnabled: data.thread_enabled,
+    available: data.available,
+    projectMode,
+    projectId,
+  };
 }
 
 export const codingRuntimeApi: CodingRuntimeApi = {

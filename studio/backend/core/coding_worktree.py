@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import sys
 
 
 def _read_pointer(
@@ -55,3 +57,47 @@ def worktree_project(cwd: str) -> str:
     if common is None or os.path.basename(common) != ".git":
         return cwd
     return os.path.dirname(common)
+
+
+def _linux_birth_time(root: str):
+    import ctypes
+    import struct
+
+    # Linux statx exposes creation time even when Python's os.stat does not.
+    statx = getattr(ctypes.CDLL(None), "statx", None)
+    if statx is None:
+        return None
+    at_fdcwd, statx_btime = -100, 0x800
+    buf = ctypes.create_string_buffer(256)
+    if statx(at_fdcwd, os.fsencode(root), 0, statx_btime, buf) != 0:
+        return None
+    if struct.unpack_from("=I", buf)[0] & statx_btime:
+        return struct.unpack_from("=qI", buf, 0x50)
+    return None
+
+
+def project_memory_id(cwd: str) -> str:
+    from utils.paths.project_folder_identity import project_working_folder_stable_identity
+
+    root = worktree_project(cwd)
+    info = os.stat(root)
+    birth = getattr(info, "st_birthtime", None)
+    if os.name == "nt" and birth is None:
+        birth = info.st_ctime
+    stable = None
+    if birth is None:
+        stable = project_working_folder_stable_identity(root, (info.st_dev, info.st_ino))
+    handle = stable.partition("@")[2] if stable else None
+    if handle:
+        # Like Chat, prefer the overlay handle over a transient inode.
+        identity = "overlay:" + handle
+    else:
+        if sys.platform.startswith("linux"):
+            birth = _linux_birth_time(root)
+        if birth is not None:
+            identity = f"{birth}:{info.st_ino}"
+        else:
+            identity = stable or f"{info.st_dev}:{info.st_ino}"
+    return hashlib.sha256(
+        os.fsencode(os.path.normcase(root)) + b"\0" + identity.encode()
+    ).hexdigest()

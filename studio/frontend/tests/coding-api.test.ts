@@ -115,6 +115,28 @@ test("permission reads and writes use the session endpoint and its opening gener
   }
 });
 
+test("Code memory reads the project and sends independent project and chat updates", async () => {
+  const c = client(() => Response.json({ enabled: true, available: true, thread_enabled: false, project_mode: "project_only", project_id: "opaque/a+b" }));
+  const { requestCodingMemory } = c.api;
+  const id = "project/chat";
+  assert.deepEqual(await requestCodingMemory(id), { enabled: true, available: true, threadEnabled: false, projectMode: "project_only", projectId: "opaque/a+b" });
+  await requestCodingMemory(id, { project_mode: "off", project_id: "opaque/a+b" });
+  await requestCodingMemory(id, { thread_enabled: true });
+  assert.deepEqual(c.requests.map(({ init }) => [init?.method ?? "GET", init?.body]), [
+    ["GET", undefined], ["PUT", '{"project_mode":"off","project_id":"opaque/a+b"}'], ["PUT", '{"thread_enabled":true}'],
+  ]);
+  assert(c.requests.every(({ path }) => path === "/api/coding/conversations/project%2Fchat/memory"));
+});
+
+test("Code memory keeps chat preferences from legacy and folderless replies", async () => {
+  const status = { enabled: false, available: false, thread_enabled: true };
+  const expected = { enabled: false, available: false, threadEnabled: true, projectMode: null, projectId: null };
+  for (const reply of [status, { ...status, project_mode: null, project_id: null }]) {
+    const c = client(() => Response.json(reply));
+    assert.deepEqual(await c.api.requestCodingMemory("no-folder"), expected);
+  }
+});
+
 test("mode and plan decisions are separate authenticated non-replayed commands with exact revision", async () => {
   const c = client(() => Response.json({ conversation_id: "conversation/id" }));
   await c.api.createCodingRunApi(7).setMode("conversation/id", "plan");
