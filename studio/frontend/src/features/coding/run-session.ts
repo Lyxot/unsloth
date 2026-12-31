@@ -24,7 +24,7 @@ import { applyTextDelta, type TextDelta } from "./live-rows.ts";
 import { createViewNotifications } from "./view-notifications.ts";
 import { codingRowSize } from "./file-changes.ts";
 import { promptResumesGoal } from "./workspace-model.ts";
-import type { CodingImage, CodingInput, CodingInputExtras, FollowUpDelivery } from "./input.ts";
+import type { CodingImage, CodingInput, CodingInputDraft, CodingInputExtras, FollowUpDelivery } from "./input.ts";
 import { type CodingConfigurationChange, studioConnectionBlockedReason } from "./model-selection.ts";
 import { type PendingCommand, pendingCommandStore } from "./pending-command.ts";
 import {
@@ -141,6 +141,25 @@ const errorText = (reason: unknown) =>
     ? reason.message
     : "Studio couldn't confirm that this worked.";
 
+export function submissionBlocked(state: CodingRunState): boolean {
+  return Boolean(
+    state.connection !== "connected" ||
+    state.submitting ||
+    state.native?.user_requests.length ||
+    state.configuring ||
+    state.configurationUncertain ||
+    state.stopping ||
+    state.reconcilingAction ||
+    state.planControl ||
+    state.goalChanging ||
+    state.reconcilingGoal ||
+    state.commandBusy ||
+    state.uncertainCommand ||
+    state.storageError ||
+    state.native?.execution_preparation?.phase === "cleanup_pending"
+  );
+}
+
 /** Ephemeral Session View; the only durable browser record is pending delivery identity. */
 export function createCodingRun(
   id: string,
@@ -155,6 +174,7 @@ export function createCodingRun(
     onRuntimeLost?: () => void;
     disabledProviders?: () => readonly { id: string }[];
     projectTerminal?: boolean;
+    draft?: CodingInputDraft;
   } = {},
 ) {
   const pendingStore = pendingSubmissionStore(
@@ -249,6 +269,8 @@ export function createCodingRun(
   // A fresh watcher does not supersede an outstanding exact cancellation.
   // Only detach, a newer Stop attempt, or native settlement does that.
   let stopAttempt = 0;
+  let posting: { key: string } | null = null;
+  let unsubscribeReceipt: (() => void) | undefined;
   let answersAwaitCapture = false;
   // Configuration delivery outlives any one stream incarnation. A view opened
   // before an operation's outcome cannot reconcile that operation's uncertainty.
@@ -256,7 +278,12 @@ export function createCodingRun(
   let abort: AbortController | null = null;
   const notifications = createViewNotifications();
   const update = (patch: Partial<CodingRunState>, deferred = false) => {
+    // A chat can reopen with a new run before the previous send settles.
+    const wasPending = state.submitting || Boolean(state.overlapWarning);
     state = { ...state, ...patch };
+    const pending = state.submitting || Boolean(state.overlapWarning);
+    if (pending !== wasPending) options.draft?.trackSend(pending);
+    if (patch.rejectedSubmission) options.draft?.retainUnsent(patch.rejectedSubmission);
     notifications.notify(deferred);
   };
   const terminal = createTerminalPermissions(id, api, (terminalPermissions) => {
@@ -383,14 +410,23 @@ export function createCodingRun(
     );
     answersAwaitCapture = false;
   };
+  const waitingForPost = "The original send is still in progress. Wait for it to finish before retrying.";
+  const settlePending = (key: string) => {
+    if (state.uncertainSubmission?.key !== key) return;
+    const dispatched = posting?.key === key;
+    if (dispatched) posting = null;
+    update({
+      uncertainSubmission: null,
+      storageError: null,
+      ...(state.error === waitingForPost ? { error: null } : {}),
+      ...(dispatched ? { submitting: false } : {}),
+    });
+  };
   const clearPending = (key: string) => {
     try {
       pendingStore.clear(key);
-      if (state.uncertainSubmission?.key === key)
-        update({
-          uncertainSubmission: null,
-          storageError: null,
-        });
+      settlePending(key);
+      options.draft?.settle(key);
     } catch (reason) {
       update({
         storageError: `Submission storage unavailable. Sending is disabled. ${errorText(reason)}`,
@@ -1053,6 +1089,7 @@ export function createCodingRun(
   }
   function connect() {
     if (runtimeLost) return; // Only a deliberately reopened owner gets a new run.
+    unsubscribeReceipt ??= options.draft?.onSettled(settlePending);
     if (reconnectTimer !== null) clearTimeout(reconnectTimer);
     reconnectTimer = null;
     abort?.abort();
@@ -1151,22 +1188,7 @@ export function createCodingRun(
     shown = state.terminalPermissions ?? null,
     route = state.native?.configuration,
   ): Promise<boolean> {
-    if (
-      state.connection !== "connected" ||
-      state.submitting ||
-      state.native?.user_requests.length ||
-      state.configuring ||
-      state.configurationUncertain ||
-      state.stopping ||
-      state.reconcilingAction ||
-      state.planControl ||
-      state.goalChanging ||
-      state.reconcilingGoal ||
-      state.commandBusy ||
-      state.uncertainCommand ||
-      state.storageError ||
-      state.native?.execution_preparation?.phase === "cleanup_pending"
-    )
+    if (submissionBlocked(state))
       throw new Error(
         "Wait for the current step to finish before sending.",
       );
@@ -1187,7 +1209,8 @@ export function createCodingRun(
     const expectedRoute = { provider: route.provider, model: route.model };
     // Image persistence is asynchronous: hold the send gate meanwhile, and
     // deliver only through the same view lifetime that admitted this send.
-    const lifetime = { attachment, incarnation };
+    const lifetime = { attachment, incarnation, stopAttempt };
+    const retry = state.uncertainSubmission;
     update({ submitting: true });
     if (checkPermissions) {
       try {
@@ -1198,7 +1221,7 @@ export function createCodingRun(
         update({
           submitting: false,
           error: `${errorText(reason)} No prompt was sent.`,
-          ...(state.uncertainSubmission ? {} : { rejectedSubmission: input }),
+          ...(retry ? {} : { rejectedSubmission: input }),
         });
         return false;
       }
@@ -1218,11 +1241,15 @@ export function createCodingRun(
           JSON.stringify(existing.file_mentions ?? []) !==
             JSON.stringify(input.file_mentions ?? []) ||
           !(await sameImages(existing, input.images)))
-      )
-        throw new Error(
-          "Studio is still checking an earlier message. Wait for it before sending another.",
-        );
-      const original = state.uncertainSubmission ?? existing;
+      ) {
+        update({
+          submitting: false,
+          error: "An earlier message is pending. Wait for it to finish before sending another.",
+          ...(retry ? {} : { rejectedSubmission: input }),
+        });
+        return false;
+      }
+      const original = retry ?? existing;
       if (
         original &&
         (original.expected_route?.provider !== expectedRoute.provider ||
@@ -1234,7 +1261,7 @@ export function createCodingRun(
         });
         return false;
       }
-      await pendingStore.save({ key, ...input, expected_route: expectedRoute }); // Complete input durable BEFORE HTTP.
+      await pendingStore.save({ key, ...input, expected_route: expectedRoute });
     } catch (reason) {
       // The shipped composer clears its text before onNew. Keep this known-unsent
       // draft separately from uncertain delivery and native transcript rows.
@@ -1247,8 +1274,13 @@ export function createCodingRun(
           : {
               storageError: `Submission storage unavailable. No prompt was sent. ${errorText(reason)}`,
             }),
-        rejectedSubmission: input,
+        ...(retry ? {} : { rejectedSubmission: input }),
       });
+      return false;
+    }
+    if (retry && state.uncertainSubmission?.key !== key) {
+      clearPending(key);
+      update({ submitting: false });
       return false;
     }
     if (
@@ -1258,12 +1290,12 @@ export function createCodingRun(
       state.connection !== "connected"
     ) {
       // Known unsent: a fresh record is withdrawn; a retried uncertain one stays.
-      if (!existing) clearPending(key);
+      if (!retry) clearPending(key);
       update({
         submitting: false,
         error:
           "The chat reconnected while your message was being saved. Nothing was sent; your message is kept.",
-        ...(existing
+        ...(retry
           ? {}
           : { rejectedSubmission: input }),
       });
@@ -1271,16 +1303,22 @@ export function createCodingRun(
     }
     // The ordered native route or the enabled connections can change while
     // permissions and attachments are being saved. Never redirect this draft.
-    const unavailable = blockedRoute();
+    const unavailable = blockedRoute() ?? (
+      lifetime.stopAttempt !== stopAttempt || submissionBlocked({ ...state, submitting: false })
+        ? "The chat changed before your message could be sent."
+        : null
+    );
     if (unavailable) {
-      if (!existing) clearPending(key);
+      if (!retry) clearPending(key);
       update({
         submitting: false,
         error: unavailable,
-        ...(existing ? {} : { rejectedSubmission: input }),
+        ...(retry ? {} : { rejectedSubmission: input }),
       });
       return false;
     }
+    const dispatch = { key };
+    posting = dispatch;
     update({
       submitting: true,
       error: null,
@@ -1291,6 +1329,7 @@ export function createCodingRun(
     try {
       const { text, ...extras } = input;
       const result = await api.submit(id, key, text, extras, overlapConfirmed, expectedRoute);
+      if (posting !== dispatch) return true;
       if (
         result.conversation_id !== id ||
         result.submission_key !== key ||
@@ -1303,13 +1342,13 @@ export function createCodingRun(
       // No optimistic transcript or running state: both come from the view.
       return true;
     } catch (reason) {
-      if (state.acceptedSubmissionKey === key) return true;
+      if (posting !== dispatch || state.acceptedSubmissionKey === key) return true;
       if (needsReopen(reason)) {
         requireRuntimeReopen();
         update({
           error: `${errorText(reason)} Reopen the chat from the sidebar, then check whether your message arrived. Studio didn't send it again.`,
         });
-      } else if (reason instanceof CodingOverlapError) {
+      } else if (reason instanceof CodingOverlapError && lifetime.attachment === attachment) {
         clearPending(key);
         update({
           overlapWarning: { key, ...input, route, overlap: reason.overlap },
@@ -1333,7 +1372,14 @@ export function createCodingRun(
       }
       return false;
     } finally {
-      update({ submitting: false });
+      if (posting === dispatch) {
+        posting = null;
+        update({ submitting: false });
+      }
+      if (!abort) {
+        unsubscribeReceipt?.();
+        unsubscribeReceipt = undefined;
+      }
     }
   }
   async function planControl(
@@ -1802,6 +1848,11 @@ export function createCodingRun(
     },
     detach() {
       clearModeWait();
+      if (state.overlapWarning) this.cancelOverlap();
+      if (!posting) {
+        unsubscribeReceipt?.();
+        unsubscribeReceipt = undefined;
+      }
       ++attachment;
       ++incarnation;
       if (reconnectTimer !== null) clearTimeout(reconnectTimer);
@@ -2043,6 +2094,7 @@ export function createCodingRun(
       const input = structuredClone({ text, ...extras, ...(delivery ? { delivery } : {}) });
       const key = makeKey();
       const current = incarnation;
+      const beforeStop = stopAttempt;
       update({ submitting: true, error: null, rejectedSubmission: null });
       const shown = state.terminalPermissions ?? null;
       const route = state.native?.configuration;
@@ -2064,6 +2116,7 @@ export function createCodingRun(
       }
       if (
         current !== incarnation ||
+        beforeStop !== stopAttempt ||
         state.connection !== "connected" ||
         state.stopping ||
         state.reconcilingAction
@@ -2083,22 +2136,7 @@ export function createCodingRun(
     },
     async continueOverlap() {
       const warning = state.overlapWarning;
-      if (
-        !warning ||
-        state.connection !== "connected" ||
-        state.submitting ||
-        state.configuring ||
-        state.configurationUncertain ||
-        state.stopping ||
-        state.reconcilingAction ||
-        state.planControl ||
-        state.goalChanging ||
-        state.reconcilingGoal ||
-        state.commandBusy ||
-        state.uncertainCommand ||
-        state.storageError
-      )
-        return false;
+      if (!warning || submissionBlocked(state)) return false;
       const { key, overlap: _overlap, route, ...input } = warning;
       update({ overlapWarning: null });
       return await submit(input, key, true, undefined, route);
@@ -2117,6 +2155,12 @@ export function createCodingRun(
     async retrySubmission() {
       const pending = state.uncertainSubmission;
       if (!pending) return false;
+      if (options.draft?.hasPendingSend()) {
+        update({ error: waitingForPost });
+        return false;
+      }
+      const current = incarnation;
+      const beforeStop = stopAttempt;
       let images: CodingImage[] | undefined;
       try {
         // Exactly the original bytes, verified by digest, or no retry at all.
@@ -2125,6 +2169,8 @@ export function createCodingRun(
         update({ error: errorText(reason) });
         return false;
       }
+      if (current !== incarnation || beforeStop !== stopAttempt || state.uncertainSubmission !== pending)
+        return false;
       return await submit(
         { ...pendingInput(pending), ...(images ? { images } : {}) },
         pending.key,
@@ -2269,20 +2315,13 @@ export function codingCanContinue(state: CodingRunState | null): boolean {
   return Boolean(
     state &&
       request &&
-      state.connection === "connected" &&
+      !submissionBlocked(state) &&
       !state.native?.active_request &&
-      !state.native?.user_requests.length &&
       !state.native?.requests.some(
         (item) => item.status === "queued" || item.status === "running",
       ) &&
-      !state.submitting &&
-      !state.goalChanging &&
-      !state.reconcilingGoal &&
-      !state.planControl &&
-      !state.stopping &&
-      !state.reconcilingAction &&
+      !state.overlapWarning &&
       !state.uncertainSubmission &&
-      !state.storageError &&
       state.continuationRequested !== request.id,
   );
 }
