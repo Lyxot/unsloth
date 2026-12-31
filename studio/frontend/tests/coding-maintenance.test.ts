@@ -617,6 +617,7 @@ for (const ownerGeneration of [1, 2, 100]) {
       "./answer-focus": answerFocus,
       "./bounded-content": boundedContent,
       "./transcript-reader": transcriptReader,
+      "./history-controls": { HistoryControls: "history-controls" },
       "./history-scroll": historyScroll,
       "./history-edge": historyEdge,
       "./plan-card": { PlanCard: "plan-card" },

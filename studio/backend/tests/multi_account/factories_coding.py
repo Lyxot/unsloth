@@ -192,6 +192,7 @@ def native_operations(key: str) -> list[str]:
 
 
 GENERATION_METHODS = {
+    "fork",
     "configure",
     "prompt",
     "cancel",
@@ -235,6 +236,14 @@ for method, suffix, operation, body, params, success in (
     ("GET", "overlap", "overlap", None, {}, 200),
     ("GET", "skills", "skills", None, {}, 200),
     ("GET", "subagents", "subagents", None, {}, 200),
+    (
+        "POST",
+        "branch",
+        "fork",
+        {"action": "fork", "entry_id": "matrix-entry", "leaf": "matrix-leaf"},
+        {},
+        200,
+    ),
     (
         "POST",
         "children/{handle}/attempts/{attempt}/messages",

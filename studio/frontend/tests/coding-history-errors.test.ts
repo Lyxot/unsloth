@@ -236,6 +236,7 @@ test("main history ignores unrelated run errors and retains paging recovery afte
         StatusCard: "status-card",
         useStatusCardPinned: () => false,
       },
+      "./history-controls": { HistoryControls: "history-controls" },
       "./history-edge": edge,
       "./history-scroll": historyScroll,
       "./coding-model-selector": { CodingModelSelector: "model-picker" },
