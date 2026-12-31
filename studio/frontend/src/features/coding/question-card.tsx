@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import type { DecisionProps, DecisionView } from "./composer-decisions";
 import {
   type OpenQuestionForm,
+  followsAnswer,
   hasAnswer,
   pickOption,
   questionLive,
@@ -134,10 +135,11 @@ export function useQuestionWizard({
     document.addEventListener("pointerdown", interaction, true);
     document.addEventListener("focusin", interaction, true);
     window.addEventListener("blur", leaveWindow);
-    // Arrival focus never steals from another control or earlier reading.
+    const active = document.activeElement;
     if (
       focusOnArrival.current &&
-      (document.activeElement === document.body || !document.activeElement)
+      (!active || active === document.body ||
+        (run && followsAnswer(run.getSnapshot(), active.getAttribute("data-native-answer"))))
     ) {
       headingRef.current?.focus({ preventScroll: true });
       heldFocus.current = true;
@@ -153,7 +155,7 @@ export function useQuestionWizard({
       if (heldFocus.current && document.activeElement === document.body)
         releaseFocus.current(questionId);
     };
-  }, [questionId]);
+  }, [questionId, run]);
 
   useLayoutEffect(() => {
     if (
