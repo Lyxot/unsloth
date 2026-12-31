@@ -482,7 +482,7 @@ function SubagentView({
       <div className="relative min-h-0 flex-1">
         <div
           ref={viewport}
-          className="h-full overflow-y-auto px-4.5 pt-4 pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="@container/child h-full overflow-y-auto px-4.5 pt-4 pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           style={{ overflowAnchor: "none" }}
           data-testid="coding-child-content"
           aria-label="Subagent transcript"
@@ -490,7 +490,7 @@ function SubagentView({
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Reading viewport supports keyboard scrolling and retained focus.
           tabIndex={0}
         >
-          <div ref={content} className="flex min-h-full flex-col gap-3.5">
+          <div ref={content} className="flex min-h-full flex-col gap-3.5 @max-[1px]/child:hidden">
             {inspection.error && (
               <div className="flex items-center gap-2 text-ui-12">
                 <p
