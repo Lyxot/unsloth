@@ -1,9 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import { isTextAttachmentName } from "../chat/text-attachment-accept.ts";
 import { createRequestId } from "../../lib/request-id.ts";
 
 /** Browser feedback bounds. Studio and the plugin validate independently. */
+const MAX_PROMPT_BYTES = 65_536;
+export const PROMPT_LIMIT = "The prompt must fit in 64 KiB of UTF-8 text. Shorten it or mention a project file with @.";
+export const promptTooLong = (text: string) =>
+  text.length > MAX_PROMPT_BYTES / 3 && new TextEncoder().encode(text).length > MAX_PROMPT_BYTES;
+
+async function textBlock(file: File): Promise<string> {
+  const name = file.name.replace(/[\r\n`]/g, "_");
+  if (!file.type.startsWith("text/") && !isTextAttachmentName(name))
+    throw new Error(`${name}: choose a text or source file.`);
+  const buffer = await file.arrayBuffer();
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    throw new Error(`${name}: save this file as UTF-8 text first.`);
+  }
+  text = text.replace(/\r\n?/g, "\n");
+  if (!text.trim() || /[\x00-\x08\x0b\x0e-\x1f]/.test(text))
+    throw new Error(`${name}: choose a nonempty UTF-8 text file.`);
+  const fence = "`".repeat(Math.max(3, ...(text.match(/`{3,}/g) ?? []).map((run) => run.length + 1)));
+  return `File: ${name}\n${fence}\n${text}${text.endsWith("\n") ? "" : "\n"}${fence}`;
+}
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_IMAGES = 4;
@@ -114,8 +138,8 @@ export interface DraftImage extends CodingImage {
   filename: string;
   bytes: number;
 }
-/** An attached image whose bytes are still being read and checked. */
-export interface ReadingImage {
+export interface ReadingAttachment {
+  textFile?: boolean;
   id: string;
   filename: string;
   bytes: number;
@@ -125,7 +149,7 @@ export interface InputDraft {
   mentions: DraftMention[];
   images: DraftImage[];
   /** Attachments still being read; Send waits until every one settles. */
-  reading: ReadingImage[];
+  reading: ReadingAttachment[];
   /** Why the latest attachments were refused or failed to read. */
   attachmentErrors: string[];
 }
@@ -365,13 +389,38 @@ export function createInputDraft() {
         images: boundedImages([...state.images, ...images]),
       });
     },
+    async attachText(files: File[]) {
+      if (!files.length) return;
+      const bytes = files.reduce((sum, file) => sum + file.size, 0);
+      if (bytes > MAX_PROMPT_BYTES || files.length > 16) {
+        publish({ ...state, attachmentErrors: [files.length > 16 ? "Choose at most 16 files at a time." : PROMPT_LIMIT] });
+        return;
+      }
+      const reading = { id: createRequestId(), filename: files[0].name, bytes, textFile: true };
+      publish({ ...state, reading: [...state.reading, reading], attachmentErrors: [] });
+      try {
+        const blocks = await Promise.all(files.map(textBlock));
+        if (!state.reading.includes(reading)) return;
+        const text = [state.text, ...blocks].filter(Boolean).join("\n\n");
+        if (promptTooLong(text)) throw new Error(PROMPT_LIMIT);
+        if (text.trimStart().startsWith("/"))
+          throw new Error("Start a regular prompt to attach text files outside a slash command.");
+        publish({ ...state, text }, text);
+      } catch (error) {
+        if (!state.reading.includes(reading)) return;
+        const message = error instanceof Error ? error.message : "Could not read the selected files.";
+        publish({ ...state, attachmentErrors: [...state.attachmentErrors, message] });
+      } finally {
+        publish({ ...state, reading: state.reading.filter((item) => item !== reading) });
+      }
+    },
     /** Read and attach images. Count/size feedback comes before any read;
      * each accepted file is read on its own while typing continues. */
     async attach(
       files: File[],
       read: (file: File) => Promise<DraftImage> = readCodingImage,
     ) {
-      const plan = planImageAttachments(state.images, state.reading, files);
+      const plan = planImageAttachments(state.images, state.reading.filter((item) => !item.textFile), files);
       const entries = plan.accepted.map((file) => ({
         file,
         reading: {
@@ -432,9 +481,9 @@ export function createInputDraft() {
           : {}),
       };
     },
-    /** Text, mentions and images were consumed; reads still in flight stay. */
+    /** Only image reads carry over to a replacement prompt. */
     clear() {
-      publish({ ...state, text: "", mentions: [], images: [] });
+      publish({ ...state, text: "", mentions: [], images: [], reading: state.reading.filter((item) => !item.textFile) });
     },
     restore(input: CodingInput) {
       const decoder = new TextDecoder();
@@ -447,6 +496,7 @@ export function createInputDraft() {
       publish({
         ...state,
         text: input.text,
+        reading: state.reading.filter((item) => !item.textFile),
         mentions: [
           ...(input.skill_mentions ?? []).map(
             (mention): DraftMention => ({

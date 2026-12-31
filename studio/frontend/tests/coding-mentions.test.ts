@@ -264,6 +264,56 @@ test("menu insertion separates a mention from preceding text and shifts followin
   assert.deepEqual(extras.skill_mentions, [{ name: "lint", start: 17, end: 22 }]);
 });
 
+test("text files append in order to the current prompt without shifting mentions", async () => {
+  const draft = createInputDraft();
+  draft.syncText("é ");
+  draft.selectMention({ kind: "skill", skill: lint }, 2, 2);
+  const pending = draft.attachText([
+    new File(["line\r\n```\n@lint"], "note.md"),
+    new File(["echo done\n"], "run\nme.sh"),
+  ]);
+  assert.equal(draft.getSnapshot().reading.length, 1);
+  draft.syncText(draft.getSnapshot().text + "review");
+  await pending;
+  const { text, reading } = draft.getSnapshot();
+  assert.equal(text, "é @lint review\n\nFile: note.md\n````\nline\n```\n@lint\n````\n\nFile: run_me.sh\n```\necho done\n```");
+  assert.equal(reading.length, 0);
+  assert.deepEqual(draft.input(text).skill_mentions, [{ name: "lint", start: 3, end: 8 }]);
+});
+
+test("text files reject a whole selection if a later file is unreadable or too large", async () => {
+  const draft = createInputDraft();
+  draft.syncText("keep me");
+  for (const invalid of ["a\0b", new Uint8Array([255]), " ", "🦥".repeat(16378)]) {
+    await draft.attachText([new File(["a"], "ok.txt"), new File([invalid], "bad.txt")]);
+    const { text, reading, attachmentErrors } = draft.getSnapshot();
+    assert.equal(text, "keep me");
+    assert.equal(reading.length, 0);
+    assert.equal(attachmentErrors.length, 1);
+  }
+  await draft.attachText([new File(["ok"], "README")]);
+  assert.equal(draft.getSnapshot().attachmentErrors.length, 0);
+  assert.match(draft.getSnapshot().text, /File: README/);
+});
+
+test("text files stop reading into a cleared or restored draft", async () => {
+  const draft = createInputDraft();
+  const file = new File(["hi"], "test.md");
+  for (const replace of ["clear", "restore"]) {
+    const pending = draft.attachText([file]);
+    if (replace === "clear") draft.clear();
+    else draft.restore({ text: "restored" });
+    assert.equal(draft.getSnapshot().reading.length, 0);
+    await pending;
+    assert.equal(draft.getSnapshot().text, replace === "clear" ? "" : "restored");
+  }
+  draft.syncText(" /help");
+  await draft.attachText([file]);
+  assert.match(draft.getSnapshot().attachmentErrors[0], /slash command/);
+  await draft.attachText(Array(17).fill(file));
+  assert.match(draft.getSnapshot().attachmentErrors[0], /16 files/);
+});
+
 test("selected subagents and skills keep exact native identity and UTF-8 ranges", () => {
   const draft = createInputDraft();
   draft.syncText("😀 use ");

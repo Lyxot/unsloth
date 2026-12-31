@@ -2,7 +2,7 @@
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
 import { useId, useMemo, useRef, useState } from "react";
-import { AtSign, BookOpen, ImagePlus, Library, Plus } from "lucide-react";
+import { AtSign, BookOpen, FileText, ImagePlus, Library, Plus } from "lucide-react";
 import { LibraryAttachmentPicker } from "@/components/assistant-ui/library-attachment-picker";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
@@ -36,6 +36,8 @@ export function ComposerActions({
   const open = (view: View) => setActive({ draft, view });
   const menu = active?.view === "menu";
   const restore = useRef(false);
+  const textFiles = useRef<HTMLInputElement>(null);
+  const fileDraft = useRef<CodingInputDraft | null>(null);
   const toggleMenu = (show: boolean) => {
     if (show && !disabled) open("menu");
     else setActive((old) => old?.view === "menu" ? null : old);
@@ -103,6 +105,12 @@ export function ComposerActions({
           <DropdownMenuItem onSelect={() => { restore.current = true; attach(); }} title={IMAGE_LIMITS}>
             <ImagePlus /> Attach images <DropdownMenuShortcut>{fileShortcut}</DropdownMenuShortcut>
           </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => { restore.current = true; fileDraft.current = draft; textFiles.current?.click(); }}
+            title="Insert UTF-8 text or source files into the prompt (64 KiB total)"
+          >
+            <FileText /> Attach files <DropdownMenuShortcut>Text &amp; code</DropdownMenuShortcut>
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => open("library")} title={IMAGE_LIMITS}>
             <Library /> Add from Library <DropdownMenuShortcut>Images</DropdownMenuShortcut>
           </DropdownMenuItem>
@@ -114,6 +122,20 @@ export function ComposerActions({
           </DropdownMenuItem>
         </DropdownMenuContent>}
       </DropdownMenu>
+      <input
+        ref={textFiles}
+        type="file"
+        hidden
+        multiple
+        disabled={disabled}
+        aria-label="Text and source files"
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (!disabled && fileDraft.current === draft) void draft.attachText(files);
+          fileDraft.current = null;
+        }}
+      />
       <PromptStorageDialog
         open={active?.view === "prompts"}
         onOpenChange={(show) => { if (!show) close(); }}

@@ -46,6 +46,8 @@ import {
   type FollowUpDelivery,
   IMAGE_LIMITS,
   IMAGE_TYPES,
+  PROMPT_LIMIT,
+  promptTooLong,
 } from "./input";
 import { InlineMention } from "./inline-mention";
 import { type CompletionItem, CompletionList, mentionOptionId } from "./mention-list";
@@ -292,6 +294,7 @@ export function CodingComposer({
   // The first message typed before the conversation existed is sent exactly
   // once, through the ordinary Send path, when this owner can accept it.
   const autoSent = useRef(false);
+  const tooLong = promptTooLong(model.text);
   useEffect(() => {
     if (!autoSend || autoSent.current || !connected) return;
     // A native model change can arrive between rendering the new chat and
@@ -302,6 +305,11 @@ export function CodingComposer({
       (route?.provider !== autoSendTarget.provider || route?.model !== autoSendTarget.model)) {
       // A replacement may be chosen while the first send waits. Keep the
       // draft editable and require an explicit Send on the new route.
+      autoSent.current = true;
+      onAutoSent?.();
+      return;
+    }
+    if (tooLong) {
       autoSent.current = true;
       onAutoSent?.();
       return;
@@ -318,6 +326,7 @@ export function CodingComposer({
     connected,
     sendBlocked,
     model.reading.length,
+    tooLong,
     composer,
     onAutoSent,
   ]);
@@ -613,11 +622,9 @@ export function CodingComposer({
     accept: ".png,.jpg,.jpeg,.webp,.gif",
     disabled: !canEdit,
   });
-  const blocked =
-    sendBlocked ??
-    (model.reading.length
-      ? "Wait for attached images to finish reading."
-      : null);
+  const blocked = sendBlocked ?? (model.reading.length
+    ? "Wait for attached files to finish reading."
+    : tooLong ? PROMPT_LIMIT : null);
   // A decision that answers through the input takes its slot and Send's; the
   // ordinary prompt and its draft stay mounted underneath.
   const decision = state ? composerDecision(state) : null;
@@ -685,6 +692,7 @@ export function CodingComposer({
       {run && state?.permissionNotice && (
         <InlineFeedback message={state.permissionNotice} dismiss={() => run.setPermissionNotice(null)} />
       )}
+      {tooLong && <p role="alert" className="text-sm text-destructive">{PROMPT_LIMIT}</p>}
       {model.attachmentErrors.length > 0 && (
         <InlineFeedback
           message={model.attachmentErrors.join("\n")}
