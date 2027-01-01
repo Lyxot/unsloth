@@ -64,6 +64,147 @@ async def test_browser_and_other_incarnation_cannot_control_protections(coding_a
     assert not serving.operations
 
 
+@pytest.mark.asyncio
+async def test_native_memory_shares_chat_facts_and_respects_conversation_preferences(
+    coding_app, monkeypatch, tmp_path
+):
+    from routes import coding
+    from core import chat_memory
+    from storage import studio_db
+
+    app, owner = coding_app
+    key, _ = storage.create_api_key("unsloth", "mimir coding current", internal = True)
+    serving = CodingLocalServing("current", key, "unsloth")
+    app.state.coding_runtime = SimpleNamespace(local_serving = serving)
+    native = {"Authorization": "Bearer " + key}
+    chat = "first"
+    path = "/api/coding/conversations/first/memory"
+    cwd = str(coding._chat_workspaces() / "first")
+
+    async def state(request, method, params):
+        return {"info": {"cwd": cwd}}
+
+    monkeypatch.setattr(coding, "_command", state)
+    async with httpx.AsyncClient(
+        transport = httpx.ASGITransport(app = app), base_url = "http://test"
+    ) as client:
+
+        async def call(
+            action = "context",
+            conversation_id = None,
+            expected = 200,
+            **params,
+        ):
+            body = dict(incarnation = "current", conversation_id = conversation_id or chat, cwd = cwd)
+            response = await client.post(
+                "/api/coding/memory/action",
+                headers = native,
+                json = dict(body, action = action, **params),
+            )
+            assert response.status_code == expected, response.text
+            return response.json()
+
+        async def edit(value, revision):
+            return await call(
+                "update", arguments = {"key": "editor", "value": value}, revision = revision
+            )
+
+        studio_db.upsert_app_settings({"learned_memory_enabled": True}, read_back = False)
+        languages = "French " * 140 + "and English"
+        initial = chat_memory.update(None, "language", languages, 0)
+        long_fact = await call("read", arguments = {"lookup": "language"}, context_length = 4096)
+        assert languages in long_fact["text"]
+        too_large = await call("read", arguments = {"lookup": "language"}, context_length = 1024)
+        assert too_large["error"] and languages not in too_large["text"]
+        saved = await edit("Vim", initial)
+        assert not saved["error"] and saved["revision"] > initial
+        assert (await call("read", arguments = {"lookup": "editor"}, revision = initial))["error"]
+        keys = (await call("read", arguments = {"lookup": "i"}))["text"]
+        assert "language" in keys and "editor" in keys and "French" not in keys
+        assert (await edit("stale", initial))["error"]
+        assert "Vim" in (await call())["text"]
+        edited = await edit("Emacs", saved["revision"])
+        assert chat_memory.read()["entries"]["editor"]["value"] == "Emacs"
+        found = (await call("read", arguments = {"lookup": "macs"}))["text"]
+        assert "Emacs" in found and "French" not in found
+        assert (await client.put(path, headers = owner, json = {"thread_enabled": False})).is_success
+        assert not (await client.get(path, headers = owner)).json()["thread_enabled"]
+        assert not (await call())["enabled"]
+        assert (await edit(None, edited["revision"]))["error"]
+        assert "Emacs" in (await call("read", "second"))["text"]
+        await client.put(path, headers = owner, json = {"thread_enabled": True})
+        assert not (await edit(None, edited["revision"]))["error"]
+        assert "editor" not in chat_memory.read()["entries"]
+        probe = dict(cwd = cwd, incarnation = "retired", conversation_id = "first", action = "read")
+        assert (
+            await client.post("/api/coding/memory/action", headers = native, json = probe)
+        ).status_code == 403
+        assert (await client.get(path, headers = owner)).json()["project_mode"] is None
+        assert (await call("read", arguments = {"scope": "project"}))["error"]
+        first, second = tmp_path / "a" / "repo", tmp_path / "b" / "repo"
+        first.mkdir(parents = True)
+        second.mkdir(parents = True)
+        chat_memory.update(None, "editor", "Kate", (await call())["revision"])
+
+        async def project_edit(snapshot, value):
+            return await call(
+                "update",
+                revision = snapshot["revision"],
+                project = snapshot["project"],
+                arguments = {"scope": "project", "key": "editor", "value": value},
+            )
+
+        async def mode(snapshot, value):
+            data = {"project_id": snapshot["project"]["id"], "project_mode": value}
+            return await client.put(
+                f"/api/coding/conversations/{chat}/memory", headers = owner, json = data
+            )
+
+        cwd, chat = str(first), "alpha"
+        a = await project_edit(await call(), "Nano")
+        assert "Nano" in (await call(conversation_id = "other"))["text"]
+        assert (await project_edit(a, "Micro"))["project"]["revision"] == 2
+        assert (await project_edit(a, "Stale"))["error"]
+        a = await call()
+        assert "Micro" in a["text"] and "Kate" in a["text"]
+        cwd, chat = str(second), "beta"
+        previous = "/api/coding/conversations/alpha/memory"
+        assert (await client.get(previous, headers = owner)).status_code == 409
+        await call(conversation_id = "alpha", expected = 409)
+        assert "Micro" not in (await call())["text"]
+        assert (await mode(a, "off")).status_code == 409
+        b = await project_edit(await call(), "Zed")
+        assert (await project_edit(b, "Vim"))["project"]["revision"] == 2
+        assert (await project_edit(a, None))["error"]
+        assert (await mode(b, "project_only")).is_success
+        isolated = await call()
+        assert "Vim" in isolated["text"] and "Kate" not in isolated["text"]
+        assert (
+            await call(
+                "read", arguments = {"scope": "personal"}, project = isolated["project"], revision = 0
+            )
+        )["error"]
+        assert (await project_edit(isolated, None))["text"] == "Forgot editor."
+        assert not (await call())["text"]
+        assert (await mode(isolated, "off")).is_success
+        assert not (await call(conversation_id = "other-beta"))["enabled"]
+        cwd, chat = str(first), "alpha"
+        assert (await call())["text"] == a["text"]
+        monkeypatch.setattr("state.tool_policy.get_tool_policy", lambda: False)
+        assert not (await call())["enabled"]
+        monkeypatch.setattr("state.tool_policy.get_tool_policy", lambda: True)
+        monkeypatch.setattr("utils.host_policy.tunnel_connector_active", lambda: True)
+        monkeypatch.setattr(
+            "utils.remote_access_settings.remote_access_allows_tools", lambda: False
+        )
+        assert not (await call())["enabled"]
+        assert not (await client.get(previous, headers = owner)).json()["available"]
+        monkeypatch.setattr("utils.remote_access_settings.remote_access_allows_tools", lambda: True)
+        assert (await call())["enabled"]
+        studio_db.upsert_app_settings({"learned_memory_enabled": False}, read_back = False)
+        assert not (await call("read"))["enabled"]
+
+
 async def _empty_catalog(subject):
     return dict(id = "studio-local", name = "Studio local", models = [])
 

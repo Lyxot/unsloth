@@ -1180,6 +1180,8 @@ impl SessionController {
         {
             return Err(PromptError::ImageUnsupported);
         }
+        let _memory =
+            super::studio_local::memory::begin_turn(&self.tool_extensions, self.context_window());
         let prompt_mode = execution.configuration.effective().mode;
         let root_goal_id = match input.task_intent() {
             mimir_types::TaskIntent::Goal { goal } => Some(goal.id.clone()),

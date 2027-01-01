@@ -670,6 +670,27 @@ async fn apply_assembled_checkpoint_outcome(
     Ok(())
 }
 
+async fn revalidate_context(
+    agent: &Agent,
+    run_cancel: &CancellationToken,
+    graceful_cancel: &CancellationToken,
+) -> bool {
+    if agent.session_id() == agent.conversation.root_session_id
+        && let Some(check) = agent
+            .runtime
+            .tool_extensions
+            .get::<crate::RequestContextCheck>()
+    {
+        tokio::select! {
+            () = run_cancel.cancelled() => false,
+            () = graceful_cancel.cancelled() => false,
+            changed = (check.0)() => changed,
+        }
+    } else {
+        false
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "request preparation needs the active cancellation and execution context"
@@ -685,6 +706,7 @@ async fn prepare_model_turn(
     mode: &SessionMode,
     execution: &ExecutionController,
 ) -> Result<ModelTurnPreparation> {
+    revalidate_context(agent, run_cancel, graceful_cancel).await;
     let (request_guidance, guidance_names) = prepare_request_guidance(agent, guidance);
     let prompt_context = tool_state.prompt_context_for_request(agent);
     let (request_bundle, analysis, context_window) =
@@ -756,6 +778,9 @@ async fn prepare_model_turn(
             &mut state,
         )
         .await?;
+        if revalidate_context(agent, run_cancel, graceful_cancel).await {
+            state.rebuild_request(agent, *mode, execution)?;
+        }
     }
     fit_assembled_request(
         agent,
@@ -861,6 +886,12 @@ pub(super) async fn stream_model_turn(
                 == mimir_types::StopReason::MaxTokens
                 && state.request_bundle.request.max_tokens < state.wanted_output;
             return Ok(response);
+        }
+        if revalidate_context(agent, run_cancel, graceful_cancel).await {
+            rebuild_retry_request(
+                agent, event_tx, tool_state, turn, mode, execution, &mut state,
+            )
+            .await?;
         }
     }
 }

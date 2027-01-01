@@ -155,7 +155,10 @@ pub(super) fn build_completion_request_with_prompt_context(
             messages,
             instructions: CompletionInstructions {
                 stable: Some(contract.stable_instructions),
-                request_local: None,
+                request_local: tool_snapshot
+                    .iter()
+                    .filter_map(|pinned| pinned.tool().request_context())
+                    .reduce(|a, b| format!("{a}\n\n{b}")),
             },
             tools: contract.tools,
             max_tokens: agent.model.max_tokens,

@@ -16,6 +16,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Default)]
 struct Evidence {
+    memory: bool,
+    change_on_retry: bool,
+    project: Value,
+    actions: Vec<Value>,
     resident_model: Option<Value>,
     operations: std::collections::HashMap<String, Value>,
     acquires: Vec<Value>,
@@ -111,6 +115,26 @@ impl Server {
                     let mut sse = false;
                     let payload = match path {
                         "/" => { status = 404; "{}".into() }
+                        "/api/coding/memory/action" => {
+                            let mut record = ev.lock().unwrap();
+                            let action = body["action"].as_str().unwrap();
+                            record.actions.push(body.clone());
+                            if action == "update" && !record.project.is_null() {
+                                record.project["revision"] = json!(12);
+                            }
+                            let (revision, text) = match action {
+                                "context" if record.project.is_null() && record.actions.iter().any(|event| event["action"] == "update") => (6, ""),
+                                "context" if record.project["mode"] == "project_only" => (0, "<remembered_facts>project.theme: \"isolated-project-fact\"</remembered_facts>"),
+                                "context" if !record.project.is_null() => (4, "<remembered_facts>personal.theme: \"isolated-personal-fact\"\nproject.theme: \"isolated-project-fact\"</remembered_facts>"),
+                                "context" => (4, "<remembered_facts>personal.theme: \"isolated-personal-fact\"</remembered_facts>"),
+                                "read" if body["arguments"]["lookup"] == "editor" => (4, "<remembered_facts>editor: \"Vim\"</remembered_facts>"),
+                                "read" => (4, "Matching memory keys: code_language, reply_language"),
+                                "update" if !record.project.is_null() => (4, "Forgot editor."),
+                                _ => (5, "Forgot editor."),
+                            };
+                            let revision = if record.project["mode"] == "project_only" { 0 } else { revision };
+                            json!({"enabled":record.memory, "revision":revision, "project":record.project, "text":text, "error":false}).to_string()
+                        }
                         "/api/coding/local-models/catalog" => {
                             let ids: &[&str] = if change.load(Ordering::SeqCst) { &["second"] } else { &["first", "second"] };
                             let resident = ev.lock().unwrap().resident_model.clone();
@@ -141,8 +165,34 @@ impl Server {
                             let call = { let mut ev = ev.lock().unwrap(); ev.inference.push(body.clone()); ev.inference.len() };
                             sender.send("inference".into()).unwrap();
                             inf.acquire().await.unwrap().forget();
+                            let (retry, run_memory_tools, project) = {
+                                let mut ev = ev.lock().unwrap();
+                                let retry = call == 1 && ev.change_on_retry;
+                                if retry && ev.project.is_null() { ev.memory = false; }
+                                else if retry { ev.project["revision"] = json!(12); }
+                                (retry, ev.memory && !ev.change_on_retry, ev.project.clone())
+                            };
+                            if retry {
+                                let _ = socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await;
+                                return;
+                            }
                             sse = true;
-                            let event = if call == 1 && ask.load(Ordering::SeqCst) {
+                            let event = if call <= 3 && run_memory_tools && body["tools"].to_string().contains("read_memory") {
+                                let (name, mut args) = match call {
+                                    1 => ("read_memory", json!({"lookup":"editor"})),
+                                    2 => ("read_memory", json!({"lookup":"language"})),
+                                    _ => ("update_memory", json!({"key":"editor","value":null})),
+                                };
+                                if !project.is_null() {
+                                    args["scope"] = json!(if call == 2 && project["mode"] == "default" { "personal" } else { "project" });
+                                }
+                                let mut calls = vec![json!({"index":0,"id":format!("memory-{call}"),"type":"function","function":{"name":name,"arguments":args.to_string()}})];
+                                if call == 1 && !project.is_null() {
+                                    let invalid = if project["mode"] == "project_only" { json!({"scope":"personal"}) } else { json!({}) };
+                                    calls.push(json!({"index":1,"id":"invalid-scope","type":"function","function":{"name":"read_memory","arguments":invalid.to_string()}}));
+                                }
+                                json!({"id":"completion","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":calls},"finish_reason":"tool_calls"}]})
+                            } else if call == 1 && ask.load(Ordering::SeqCst) {
                                 json!({"id":"completion","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"question-tool","type":"function","function":{"name":"ask_user","arguments":json!({"questions":[{"id":"path","prompt":"Which path?","allow_multiple":false,"options":[{"label":"src","description":"source"},{"label":"tests","description":"tests"}]}]}).to_string()}}]},"finish_reason":"tool_calls"}]})
                             } else { json!({"id":"completion","choices":[{"index":0,"delta":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}) };
                             format!("data: {event}\n\ndata: [DONE]\n\n")
@@ -213,6 +263,127 @@ impl Server {
             .unwrap();
         (runtime, attachment)
     }
+}
+
+#[tokio::test]
+async fn memory_is_scoped_to_enabled_root_turns() {
+    check_memory_scope(Value::Null).await;
+    for mode in ["default", "project_only"] {
+        check_memory_scope(json!({"id":"fixture-project","revision":11,"mode":mode})).await;
+    }
+}
+
+async fn check_memory_scope(project: Value) {
+    let mut server = Server::new().await;
+    server.evidence.lock().unwrap().memory = true;
+    server.evidence.lock().unwrap().project = project.clone();
+    let in_project = !project.is_null();
+    let project_only = project["mode"] == "project_only";
+    let temp = tempfile::tempdir().unwrap();
+    let (runtime, attachment) = server.controller(temp.path()).await;
+    let controller = &attachment.controller;
+    let mut request = controller
+        .submit(
+            mimir_agent::RunInput::new("forget my editor"),
+            InputDelivery::Start,
+        )
+        .await
+        .unwrap();
+    server.event("inference").await;
+    let catalog = &controller.tool_catalog;
+    for root in [true, false] {
+        let view = crate::agent::tools::tool_view_for_agent(
+            catalog, root, false, true, true, true, None, true,
+        );
+        let snapshot = view.snapshot();
+        for name in ["read_memory", "update_memory"] {
+            assert_eq!(snapshot.get(name).is_some(), root);
+        }
+    }
+    server.inference.add_permits(5);
+    assert!(request.completion.outcome().await.unwrap().is_ok());
+    server.evidence.lock().unwrap().memory = false;
+    let mut next = controller
+        .submit(mimir_agent::RunInput::new("again"), InputDelivery::Start)
+        .await
+        .unwrap();
+    assert!(next.completion.outcome().await.unwrap().is_ok());
+    {
+        let evidence = server.evidence.lock().unwrap();
+        let actions = &evidence.actions;
+        assert_eq!(actions.len(), 8);
+        assert_eq!(actions[0]["conversation_id"], "local-boundary");
+        assert_eq!(actions[0]["cwd"], temp.path().to_str().unwrap());
+        assert_eq!(actions[1]["arguments"]["lookup"], "editor");
+        for index in [1, 3, 5] {
+            assert_eq!(actions[index]["cwd"], actions[0]["cwd"]);
+            assert_eq!(actions[index]["revision"], if project_only { 0 } else { 4 });
+            assert_eq!(actions[index]["project"], project);
+            let scope = match (in_project, project_only, index) {
+                (false, _, _) => Value::Null,
+                (true, false, 3) => json!("personal"),
+                _ => json!("project"),
+            };
+            assert_eq!(actions[index]["arguments"]["scope"], scope);
+        }
+        assert_eq!(actions[5]["arguments"]["key"], "editor");
+        assert!(actions[5]["arguments"].get("value").unwrap().is_null());
+        let calls = &evidence.inference;
+        let fact = "isolated-personal-fact";
+        let project_fact = "isolated-project-fact";
+        assert_eq!(calls.len(), 5);
+        for (i, call) in calls.iter().enumerate() {
+            let messages = call["messages"].to_string();
+            assert_eq!(messages.contains("Vim"), i == 1 || i == 2);
+            assert_eq!(messages.contains("reply_language"), i == 2);
+            assert_eq!(messages.contains(fact), i <= 2 && !project_only);
+            assert_eq!(messages.contains(project_fact), i <= 2 && in_project);
+            for name in ["read_memory", "update_memory"] {
+                assert_eq!(
+                    call["tools"].to_string().contains(name),
+                    i <= 2 || (i == 3 && in_project)
+                );
+            }
+        }
+    }
+    attachment.release().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn memory_is_rechecked_after_a_rate_limit() {
+    check_memory_on_retry(Value::Null).await;
+    check_memory_on_retry(json!({"id":"fixture-project","mode":"default","revision":11})).await;
+}
+
+async fn check_memory_on_retry(project: Value) {
+    let server = Server::new().await;
+    let in_project = !project.is_null();
+    server.evidence.lock().unwrap().memory = true;
+    server.evidence.lock().unwrap().project = project;
+    server.evidence.lock().unwrap().change_on_retry = true;
+    server.inference.add_permits(2);
+    let temp = tempfile::tempdir().unwrap();
+    let (runtime, attachment) = server.controller(temp.path()).await;
+    let mut request = attachment
+        .controller
+        .submit(mimir_agent::RunInput::new("hello"), InputDelivery::Start)
+        .await
+        .unwrap();
+    assert!(request.completion.outcome().await.unwrap().is_ok());
+    {
+        let calls = &server.evidence.lock().unwrap().inference;
+        assert_eq!(calls.len(), 2);
+        let first = calls[0]["messages"].to_string();
+        let second = calls[1]["messages"].to_string();
+        assert!(first.contains("isolated-personal-fact"));
+        assert_eq!(first.contains("isolated-project-fact"), in_project);
+        assert!(!second.contains("isolated-personal-fact"));
+        assert!(!second.contains("isolated-project-fact"));
+        assert!(!calls[1]["tools"].to_string().contains("read_memory"));
+    }
+    attachment.release().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]

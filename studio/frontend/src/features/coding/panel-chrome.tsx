@@ -23,6 +23,7 @@ import {
 } from "@/features/chat/components/chat-summary";
 import { type LauncherTile, RunningDot } from "@/features/browser/surface-tab";
 import { useShortcut, useShortcutLabel } from "@/features/settings/hooks/use-shortcut";
+import { useT } from "@/i18n";
 import type { ShortcutId } from "@/features/settings/lib/keyboard-shortcuts";
 import {
   Activity01Icon,
@@ -33,11 +34,13 @@ import {
   Globe02Icon,
   ListIcon,
   BotIcon,
+  Brain03Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { activityCalls, changedPaths, panelActivity, sourceUrls } from "./activity-model";
 import { codingModelApi } from "./api";
+import { CodingMemory } from "./coding-memory";
 import {
   type CodingConfiguration,
   type CodingProviderChoice,
@@ -108,9 +111,22 @@ export function CodingPanelToggle() {
 
 /** Context used of the model's window, as the chat header shows it. */
 export function CodingContextUsage({ run }: { run: CodingRun | null }) {
+  const t = useT();
   const state = useRunState(run);
   const usage = toContextUsage(state?.native?.usage);
-  if (!usage || !state || !run) return null;
+  if (!state?.native || !run) return null;
+  if (!usage) return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" className={CHAT_MENU_TRIGGER} aria-label={t("context.memoryTitle")}>
+          <HugeiconsIcon icon={Brain03Icon} strokeWidth={1.75} className="size-icon" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="dropdown-surface w-80 max-w-[calc(100vw-1rem)]">
+        <CodingMemory key={state.native.info.id} id={state.native.info.id} />
+      </PopoverContent>
+    </Popover>
+  );
   return (
     <ContextUsageBar
       used={usage.used}
@@ -204,6 +220,11 @@ function CodingContextPanel({ run, state, renderUsage }: {
             <p className="grow text-ui-12 text-muted-foreground">Code compacts automatically to make room for replies.</p>
             {compact && <Button size="sm" variant="secondary" className="rounded-full" onClick={compact}>Compact</Button>}
           </div>
+          {state.native && (
+            <div className="border-t border-border/60 pt-2.5">
+              <CodingMemory key={state.native.info.id} id={state.native.info.id} />
+            </div>
+          )}
         </>
       }
     />

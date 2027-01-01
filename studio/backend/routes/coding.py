@@ -32,10 +32,11 @@ from core.coding_runtime import (
     runtime_for,
 )
 from core.coding_terminals import served_url
-from core.coding_worktree import worktree_project
+from core.coding_worktree import project_memory_id, worktree_project
 from loggers import get_logger
 from models.model_load_config import ModelLoadConfig
 from utils.account_context import current_account, current_account_id
+from utils.lazy_model import BaseModel as LazyBaseModel
 from utils.paths import studio_root
 
 logger = get_logger(__name__)
@@ -54,7 +55,7 @@ async def _coding_credential(request: Request, _ = Depends(get_current_credentia
         raise _http_error(exc) from exc
 
 
-# Only these four callbacks accept the private local-model lease. A lease
+# Only native callbacks accept the private runtime lease. A lease
 # cannot be used to browse a project, join a session or change permissions.
 _local_models = APIRouter(dependencies = [Depends(get_current_credential)])
 _interactive = APIRouter(dependencies = [Depends(_coding_credential)])
@@ -629,6 +630,224 @@ def _local_serving(
         ):
             return serving
     raise HTTPException(403, "The local model session for this request has ended.")
+
+
+class MemoryPreference(LazyBaseModel):
+    model_config = ConfigDict(extra = "forbid", strict = True)
+    thread_enabled: bool
+
+
+class ProjectMemoryPreference(LazyBaseModel):
+    model_config = ConfigDict(extra = "forbid", strict = True)
+    project_id: str
+    project_mode: Literal["default", "project_only", "off"]
+
+
+class ProjectMemorySnapshot(LazyBaseModel):
+    model_config = ConfigDict(extra = "forbid", strict = True)
+    id: str
+    mode: Literal["default", "project_only"]
+    revision: int = Field(ge = 0)
+
+
+class MemoryAction(LazyBaseModel):
+    model_config = ConfigDict(extra = "forbid", strict = True)
+    incarnation: str = Field(min_length = 1, max_length = 128)
+    conversation_id: str = Field(min_length = 1, max_length = 128)
+    cwd: str = Field(min_length = 1, max_length = 32768)
+    project: ProjectMemorySnapshot | None = None
+    action: Literal["context", "read", "update"]
+    arguments: dict = Field(default_factory = dict)
+    revision: int | None = Field(default = None, ge = 0)
+    context_length: int | None = Field(default = None, ge = 0)
+
+
+def _memory_project(cwd: str):
+    if Path(cwd).parent.resolve() == _chat_workspaces().resolve():
+        return None
+    # The native session already canonicalized its folder when it opened.
+    if os.path.normcase(_project_folder(cwd)) != os.path.normcase(cwd):
+        raise HTTPException(409, "The project folder changed. Reopen the project.")
+    return project_memory_id(cwd)
+
+
+def _bound_memory_project(cwd: str, conversation_id: str):
+    from storage.studio_db import compare_and_set_app_setting, get_app_setting
+
+    project = _memory_project(cwd)
+    if project is None:
+        return None
+    # A new checkout can occupy an old chat's working directory between turns.
+    key = "coding.memory_project:" + conversation_id
+    saved = get_app_setting(key)
+    if saved is None:
+        if compare_and_set_app_setting(key, None, project):
+            return project
+        saved = get_app_setting(key)
+    if saved != project:
+        raise HTTPException(409, "The project changed. Start a new chat to use memory.")
+    return project
+
+
+def _memory_status(request: Request, conversation_id: str, project):
+    from core import chat_memory
+    from state.tool_policy import get_tool_policy
+    from storage.studio_db import get_app_setting
+    from utils.host_policy import tunnel_connector_active
+    from utils.remote_access_settings import remote_access_allows_tools
+
+    runtime = getattr(request.app.state, "coding_runtime", None)
+    return {
+        "enabled": chat_memory.enabled(),
+        "project_id": project,
+        "project_mode": get_app_setting("coding.memory_mode:" + project, "default")
+        if project
+        else None,
+        "thread_enabled": not get_app_setting("coding.memory_disabled:" + conversation_id, False),
+        "available": getattr(runtime, "local_serving", None) is not None
+        and get_tool_policy() is not False
+        # The native callback is always local, even for a conversation started over a tunnel.
+        and (not tunnel_connector_active() or remote_access_allows_tools()),
+    }
+
+
+async def _conversation_memory_project(request, conversation_id):
+    state = await _command(request, "state", {"conversation_id": conversation_id})
+    return await asyncio.to_thread(_bound_memory_project, state["info"]["cwd"], conversation_id)
+
+
+@_interactive.get("/conversations/{conversation_id}/memory")
+async def memory_status(request: Request, conversation_id: str, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    project = await _conversation_memory_project(request, conversation_id)
+    return await asyncio.to_thread(_memory_status, request, conversation_id, project)
+
+
+@_interactive.put("/conversations/{conversation_id}/memory")
+async def set_memory_preference(
+    request: Request,
+    conversation_id: str,
+    body: MemoryPreference | ProjectMemoryPreference,
+    response: Response,
+):
+    from storage.studio_db import upsert_app_settings
+
+    response.headers["Cache-Control"] = "no-store"
+    project = await _conversation_memory_project(request, conversation_id)
+    if isinstance(body, ProjectMemoryPreference):
+        if not project or body.project_id != project:
+            raise HTTPException(409, "The project changed. Reopen memory settings.")
+        settings = {"coding.memory_mode:" + project: body.project_mode}
+    else:
+        settings = {"coding.memory_disabled:" + conversation_id: not body.thread_enabled}
+    await asyncio.to_thread(upsert_app_settings, settings, read_back = False)
+    return await asyncio.to_thread(_memory_status, request, conversation_id, project)
+
+
+def _memory_text(blocks, scope, args, context_length):
+    from core import chat_memory
+
+    if args and (not scope or set(args) != {"lookup"}):
+        raise ValueError("Supply a memory key or keyword.")
+    if "lookup" in args:
+        memory = blocks[scope]
+        query = args["lookup"]
+        if not isinstance(query, str) or not query.strip() or len(query) > 128:
+            raise ValueError("Supply a short memory key or keyword.")
+        term = query.strip().casefold().removeprefix(scope + ".").strip()
+        if not term:
+            raise ValueError("Supply a short memory key or keyword.")
+        entries = memory["entries"]
+        key = term.replace(" ", "_")
+        memory["entries"] = (
+            {key: entries[key]}
+            if key in entries
+            else {k: v for k, v in entries.items() if key in k or term in v["value"].casefold()}
+        )
+        matches = list(memory["entries"])
+        if len(matches) > 1:
+            text = "Matching memory keys: " + ", ".join(matches[:8])
+            if len(matches) > 8:
+                text += f" (+{len(matches) - 8} more, narrow the query)"
+            return text
+    limit = min(context_length or 8192, 131072)
+    unique = "lookup" in args and len(blocks[scope]["entries"]) == 1
+    if unique:
+        # A specific lookup may need more room than the automatic context slice.
+        limit = min(limit * 8, 16 * 16384)
+    block = chat_memory.coding_context(list(blocks.items()), limit)
+    if unique and block["omitted"]:
+        raise ValueError("This fact is too large to read. Shorten it with update_memory.")
+    text = block["text"]
+    if block["omitted"]:
+        text += f"\n{block['omitted']} memories omitted. Use read_memory with a specific key."
+    elif not text and scope:
+        text = "No matching memories."
+    return text
+
+
+@_local_models.post("/memory/action")
+def memory_action(request: Request, body: MemoryAction, response: Response):
+    from core import chat_memory
+
+    _local_serving(request, body.incarnation)
+    response.headers["Cache-Control"] = "no-store"
+    project = _bound_memory_project(body.cwd, body.conversation_id)
+    status = _memory_status(request, body.conversation_id, project)
+    mode = status["project_mode"]
+    if (
+        not (status["enabled"] and status["thread_enabled"] and status["available"])
+        or mode == "off"
+    ):
+        return dict(enabled = False, revision = 0, text = "Memory is off.", error = True)
+
+    blocks = {}
+    version = dict(revision = 0, project = None)
+    if mode != "project_only":
+        blocks["personal"] = chat_memory.read()
+        version["revision"] = blocks["personal"]["revision"]
+    if project:
+        blocks["project"] = chat_memory.read(coding_project = project)
+        version["project"] = dict(id = project, mode = mode, revision = blocks["project"]["revision"])
+
+    args = body.arguments.copy()
+    scope = None
+    try:
+        if body.action != "context":
+            snapshot = body.project.model_dump() if body.project else None
+            if snapshot != version["project"] or (
+                (project or body.revision is not None) and body.revision != version["revision"]
+            ):
+                raise ValueError("Memory changed. Please try again on the next turn.")
+            scope = args.pop("scope", None if project else "personal")
+            if not isinstance(scope, str) or scope not in blocks:
+                raise ValueError("Choose a memory scope available in this chat.")
+            blocks = {scope: blocks[scope]}
+        if body.action == "update":
+            if body.revision is None or set(args) != {"key", "value"}:
+                raise ValueError("Supply a memory key and value, or null to forget.")
+            target = version["project"] if scope == "project" else version
+            revision = chat_memory.update(
+                None,
+                args["key"],
+                args["value"],
+                target["revision"],
+                coding_project = project if scope == "project" else None,
+            )
+            if revision == target["revision"]:
+                text = (
+                    "Memory unchanged. No matching key."
+                    if args["value"] is None
+                    else "Memory unchanged."
+                )
+            else:
+                target["revision"] = revision
+                text = ("Forgot " if args["value"] is None else "Saved ") + args["key"] + "."
+        else:
+            text = _memory_text(blocks, scope, args, body.context_length)
+        return dict(enabled = True, **version, text = text, error = False)
+    except ValueError as exc:
+        return dict(enabled = True, **version, text = str(exc), error = True)
 
 
 class LocalModelLoad(BaseModel):
