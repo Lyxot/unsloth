@@ -7,6 +7,7 @@ import asyncio
 import io
 import json
 import uuid
+from pathlib import Path
 
 from utils.account_context import current_account
 
@@ -88,7 +89,12 @@ class NativeCodingBoundary:
             return {"info": {"id": CONVERSATION_ID, "title": SENTINEL, "cwd": "/project"}}
         assert any(method in native_operations(key) for key in NATIVE_OPERATIONS)
         if method == "state":
-            return {"configuration": {"provider": SENTINEL}, "active_request": None, "requests": []}
+            return {
+                "info": {"cwd": str(Path(__file__).parent)},
+                "configuration": {"provider": SENTINEL},
+                "active_request": None,
+                "requests": [],
+            }
         if method == "terminals":
             return {
                 "conversation_id": CONVERSATION_ID,
@@ -180,8 +186,8 @@ FACTORIES = {
 # The route table stays explicit: adding a new coding endpoint must still fail
 # the matrix completeness assertion until its authenticated actor cases exist.
 NATIVE_OPERATIONS = {
-    "routes.coding:GET:/conversations/{conversation_id}/memory": (),
-    "routes.coding:PUT:/conversations/{conversation_id}/memory": (),
+    "routes.coding:GET:/conversations/{conversation_id}/memory": ("state",),
+    "routes.coding:PUT:/conversations/{conversation_id}/memory": ("state",),
     "routes.coding:PATCH:/conversations/{conversation_id}/meta": (),
     "routes.coding:POST:/conversations/{conversation_id}/open": "open",
     "routes.coding:GET:/conversations/{conversation_id}/events": "view",

@@ -60,7 +60,7 @@ def _check_denied(
             "api_model": "wire",
         },
         "/memory/action": dict(
-            incarnation = "process", conversation_id = CONVERSATION_ID, action = "context"
+            incarnation = "process", conversation_id = CONVERSATION_ID, action = "context", cwd = "/project"
         ),
         "/local-models/inspect": lease,
         "/local-models/release": lease,

@@ -329,12 +329,12 @@ test("a list whose chat marks cannot be read fails instead of showing guesses", 
 test("Code memory changes only the selected conversation", async () => {
   const c = client(() => Response.json({ enabled: true, thread_enabled: false, available: true }));
   assert.deepEqual(await c.api.requestCodingMemory("one"), {
-    enabled: true, threadEnabled: false, available: true,
+    enabled: true, threadEnabled: false, available: true, projectId: null, projectMode: null,
   });
   assert.equal(c.requests[0].path, "/api/coding/conversations/one/memory");
   assert.equal(c.requests[0].init?.body, undefined);
   for (const enabled of [false, true]) {
-    await c.api.requestCodingMemory("two/b", enabled);
+    await c.api.requestCodingMemory("two/b", { thread_enabled: enabled });
     const request = c.requests.at(-1)!;
     assert.equal(request.path, "/api/coding/conversations/two%2Fb/memory");
     assert.equal(request.init?.method, "PUT");

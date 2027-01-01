@@ -3,13 +3,15 @@
 
 import "@/i18n/en/surfaces";
 import { Switch } from "@/components/ui/switch";
+import { ProjectMemoryModeSelect } from "@/features/chat/components/project-memory";
 import { useSettingsDialogStore } from "@/features/settings/stores/settings-dialog-store";
 import { useT } from "@/i18n";
 import { ChevronRightStandardIcon } from "@/lib/chevron-icons";
 import { toast } from "@/lib/toast";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useEffect, useState } from "react";
-import { requestCodingMemory } from "./api";
+import { useEffect, useId, useState } from "react";
+import { type CodingMemoryChange, requestCodingMemory } from "./api";
+import { CodingHttpError } from "./errors";
 
 type Memory = Awaited<ReturnType<typeof requestCodingMemory>>;
 // Reopening the popover while a change is in flight must not read the old value.
@@ -17,24 +19,34 @@ const saving = new Map<string, Promise<Memory>>();
 
 export function CodingMemory({ id }: { id: string }) {
   const t = useT();
+  const noteId = useId();
   const settingsOpen = useSettingsDialogStore((state) => state.open);
   const [memory, setMemory] = useState<Memory | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (settingsOpen || busy) return;
     let live = true;
-    setError(false);
+    setError(null);
     void (saving.get(id) ?? requestCodingMemory(id)).then(
       (value) => { if (live) setMemory(value); },
-      () => { if (live) setError(true); },
+      (reason) => {
+        if (!live) return;
+        setMemory(null);
+        setError(
+          reason instanceof CodingHttpError && reason.status === 409
+            ? reason.message
+            : t("context.memoryLoadFailed"),
+        );
+      },
     );
     return () => { live = false; };
-  }, [id, settingsOpen, busy]);
+  }, [id, settingsOpen, busy, t]);
 
-  async function toggle(enabled: boolean) {
+  async function save(preference: CodingMemoryChange) {
+    if (saving.has(id)) return;
     setBusy(true);
-    const change = requestCodingMemory(id, enabled);
+    const change = requestCodingMemory(id, preference);
     saving.set(id, change);
     try {
       setMemory(await change);
@@ -46,13 +58,14 @@ export function CodingMemory({ id }: { id: string }) {
     }
   }
 
-  const note = error
-    ? t("context.memoryLoadFailed")
-    : memory && !memory.available
-      ? t("context.memoryThreadDisabled")
-      : memory && !memory.enabled
-        ? t("context.memorySettingsDisabled")
-        : null;
+  const canUseMemory = memory?.enabled && memory.available && memory.projectMode !== "off";
+  let note: string | undefined;
+  if (error) note = error;
+  else if (memory && !memory.enabled) note = t("context.memorySettingsDisabled");
+  else if (memory?.projectMode === "off") note = t("context.memoryProjectDisabled");
+  else if (memory && !memory.available) note = t("context.memoryUnavailable");
+  const projectMode = memory?.projectMode;
+  const projectId = memory?.projectId;
   return (
     <div>
       <div className="flex items-center justify-between gap-4 text-ui-13 leading-5">
@@ -78,12 +91,28 @@ export function CodingMemory({ id }: { id: string }) {
           size="sm"
           className={memory ? undefined : "invisible"}
           aria-label={t("context.memoryTitle")}
-          checked={Boolean(!note && memory?.threadEnabled)}
-          disabled={busy || !memory || Boolean(note)}
-          onCheckedChange={toggle}
+          aria-describedby={note ? noteId : undefined}
+          checked={Boolean(canUseMemory && memory?.threadEnabled)}
+          disabled={busy || !canUseMemory}
+          onCheckedChange={(thread_enabled) => void save({ thread_enabled })}
         />
       </div>
-      {note && <p role="status" className="mt-1 text-xs text-muted-foreground">{note}</p>}
+      {note && <p id={noteId} role="status" className="mt-1 text-xs text-muted-foreground">{note}</p>}
+      {projectMode && projectId && (
+        <div className="mt-3 border-t border-border/60 pt-2.5">
+          <div className="flex items-center justify-between gap-3 text-ui-13 leading-5">
+            <span>{t("context.memoryProjectMode")}</span>
+            <ProjectMemoryModeSelect
+              ariaLabel={t("context.memoryProjectMode")}
+              value={projectMode}
+              onChange={(project_mode) => void save({ project_mode, project_id: projectId })}
+              disabled={busy}
+              className="min-w-0 max-w-[65%] text-ui-13 data-[size=default]:h-8"
+            />
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">{t("context.memoryProjectScope")}</p>
+        </div>
+      )}
     </div>
   );
 }

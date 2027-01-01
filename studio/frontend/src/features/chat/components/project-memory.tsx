@@ -73,11 +73,13 @@ export function ProjectMemoryModeSelect({
   onChange,
   disabled,
   className,
+  ariaLabel,
 }: {
   value: ProjectMemoryMode;
   onChange: (value: ProjectMemoryMode) => void;
   disabled?: boolean;
   className?: string;
+  ariaLabel?: string;
 }) {
   const t = useT();
   return (
@@ -87,7 +89,7 @@ export function ProjectMemoryModeSelect({
       disabled={disabled}
     >
       <SelectTrigger
-        aria-label={t("projectDialog.memory.title")}
+        aria-label={ariaLabel ?? t("projectDialog.memory.title")}
         className={className}
       >
         <SelectValue>

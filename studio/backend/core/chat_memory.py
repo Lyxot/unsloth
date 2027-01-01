@@ -141,8 +141,15 @@ def _restore_selection(snapshot, scopes, project, budget, pools):
         return None
 
 
-def read(project_id = None):
-    scope = "project:" + project_id if project_id else "personal"
+def _memory_key(project_id, coding_project):
+    # Code folders have no corresponding chat_projects row.
+    if coding_project is not None:
+        return "coding:" + coding_project
+    return "project:" + project_id if project_id else "personal"
+
+
+def read(project_id = None, *, coding_project = None):
+    scope = _memory_key(project_id, coding_project)
     conn = _connection()
     try:
         row = conn.execute(
@@ -230,10 +237,12 @@ def update(
     value,
     revision,
     thread_id = None,
+    *,
+    coding_project = None,
 ):
     _validate_fact(key, value)
     conn = _connection()
-    scope = "project:" + project_id if project_id else "personal"
+    scope = _memory_key(project_id, coding_project)
     try:
         conn.execute("BEGIN IMMEDIATE")
         if (
@@ -301,9 +310,8 @@ def context(
     return block
 
 
-def personal_context(memory, context_length):
-    """Render an already authorized personal snapshot without creating a Chat thread."""
-    return _render_context(None, context_length, None, [("personal", memory)], False)
+def coding_context(blocks, context_length):
+    return _render_context(None, context_length, None, blocks, False)
 
 
 def _render_context(thread_id, context_length, project, blocks, persist):

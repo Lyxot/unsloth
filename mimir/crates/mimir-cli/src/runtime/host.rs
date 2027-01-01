@@ -748,6 +748,7 @@ impl SessionHost {
             studio_local::memory::install(
                 studio,
                 &request.session_config.id,
+                &request.session_config.cwd,
                 &session_tools.catalog,
                 &request.tool_extensions,
             )?;
