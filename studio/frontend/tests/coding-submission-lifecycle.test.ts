@@ -273,6 +273,7 @@ function loadComposer(
       "react-dom": { flushSync: (run: () => void) => run() },
       "lucide-react": {},
       "@/i18n": { useT: () => () => "Drop files here" },
+      "@/i18n/en/surfaces": {},
       react: {
         useCallback: (fn: unknown) => fn,
         useLayoutEffect: (effect: () => void) => effect(),

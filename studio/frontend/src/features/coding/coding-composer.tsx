@@ -62,6 +62,7 @@ import { composerMinHeight, useComposerMaxRows } from "@/hooks/use-composer-rows
 import { useUiSpaceScale } from "@/hooks/use-ui-space-scale";
 import { useWindowFileDrop } from "@/hooks/use-window-file-drop";
 import { useT } from "@/i18n";
+import "@/i18n/en/surfaces";
 import { markComposerScrollEdges } from "@/lib/composer-scroll-fade";
 import { FollowUpMenu, PendingFollowUps } from "./follow-ups";
 import { FOLLOW_UP_DELIVERIES, useFollowUpDelivery } from "./use-follow-up-delivery";

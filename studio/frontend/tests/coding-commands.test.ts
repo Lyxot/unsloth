@@ -214,7 +214,10 @@ function commandComposer(
       },
       "react-dom": { flushSync: (apply: () => void) => apply() },
       "lucide-react": {},
+      "@/i18n": { useT: () => (key: string) => key },
+      "@/i18n/en/surfaces": {},
       react: {
+        useCallback: (fn: unknown) => fn,
         useLayoutEffect: () => {},
         useEffect: () => {},
         useRef: (current: unknown) => {
@@ -245,6 +248,7 @@ function commandComposer(
       "./inline-mention": { InlineMention: "inline-mention" },
       "./mention-menu": mentionMenu,
       "@/hooks/use-composer-pill-fit": { useComposerPillFit: () => ({}) },
+      "@/hooks/use-window-file-drop": { useWindowFileDrop: () => false },
       "@/hooks/use-composer-rows": { composerMinHeight: () => 40, useComposerMaxRows: () => 10 },
       "@/hooks/use-ui-space-scale": { useUiSpaceScale: () => 1 },
       "@/lib/composer-scroll-fade": { markComposerScrollEdges: () => {} },

@@ -89,12 +89,15 @@ const composer = loadWithStubs<typeof Composer>(
         useNativeFileDrop: () => ({ ref: () => {}, dragging: false, dragHandlers: {} }),
       },
     "react-dom": { flushSync: (run: () => void) => run() },
+    "@/i18n": { useT: () => (key: string) => key },
+    "@/i18n/en/surfaces": {},
     "lucide-react": {
       ArrowUp: "icon", Bot: "icon", Command: "icon", FileText: "icon",
       Folder: "icon", LoaderCircle: "icon", Paperclip: "icon",
       Sparkles: "icon", Square: "icon", X: "icon",
     },
     react: {
+      useCallback: (fn: unknown) => fn,
       useLayoutEffect: () => {},
       useEffect: () => {},
       useRef: (current: unknown) => ({ current }),
@@ -112,6 +115,7 @@ const composer = loadWithStubs<typeof Composer>(
     "./inline-mention": { InlineMention: "inline-mention" },
     "./mention-menu": mentionMenu,
     "@/hooks/use-composer-pill-fit": { useComposerPillFit: () => ({}) },
+    "@/hooks/use-window-file-drop": { useWindowFileDrop: () => false },
     "@/hooks/use-composer-rows": { composerMinHeight: () => 40, useComposerMaxRows: () => 10 },
     "@/hooks/use-ui-space-scale": { useUiSpaceScale: () => 1 },
     "@/lib/composer-scroll-fade": { markComposerScrollEdges: () => {} },
