@@ -13,12 +13,13 @@ import {
   FileText,
   Folder,
   LoaderCircle,
+  Paperclip,
   Sparkles,
   Square,
 } from "lucide-react";
 import { ComposerFeedbackHost } from "./coding-layout-context";
 import { InlineFeedback } from "./inline-feedback";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import {
   discoverCodingFiles,
@@ -59,6 +60,8 @@ import {
 import { useComposerPillFit } from "@/hooks/use-composer-pill-fit";
 import { composerMinHeight, useComposerMaxRows } from "@/hooks/use-composer-rows";
 import { useUiSpaceScale } from "@/hooks/use-ui-space-scale";
+import { useWindowFileDrop } from "@/hooks/use-window-file-drop";
+import { useT } from "@/i18n";
 import { markComposerScrollEdges } from "@/lib/composer-scroll-fade";
 import { FollowUpMenu, PendingFollowUps } from "./follow-ups";
 import { FOLLOW_UP_DELIVERIES, useFollowUpDelivery } from "./use-follow-up-delivery";
@@ -190,6 +193,7 @@ export function CodingComposer({
   /** Answer controls holding focus went away; place focus deliberately. */
   onQuestionFocusRelease?: (questionId: string) => void;
 }) {
+  const t = useT();
   const composer = useComposerRuntime();
   const { pillRowRef, pillCompact } = useComposerPillFit(false);
   const input = inputRef;
@@ -620,11 +624,27 @@ export function CodingComposer({
   const decision = state ? composerDecision(state) : null;
   const ownsInput = decisionOwnsInput(decision) || (landing && landingGoal);
   const actionsDisabled = !canEdit || ownsInput || starting || pendingFirstSend;
-  const { ref: dropRef, dragging, dragHandlers } = useNativeFileDrop({
+  const { ref: dropRef, dragging: nativeDragging } = useNativeFileDrop({
     onFiles: (files) => void draft.attach(files),
     onPendingFiles: (drop) => void draft.attach(drop),
     disabled: actionsDisabled,
   });
+  const registerDropArea = useCallback(
+    (element: HTMLDivElement | null) =>
+      dropRef(element?.closest<HTMLElement>("[data-code-drop-area]") ?? element),
+    [dropRef],
+  );
+  const windowDragging = useWindowFileDrop(
+    true,
+    () => {
+      const prompt = input.current;
+      return !actionsDisabled && Boolean(
+        prompt?.isConnected && !prompt.closest('[aria-hidden="true"], [inert]'),
+      );
+    },
+    (files) => void draft.attach(files),
+  );
+  const dragging = !actionsDisabled && (nativeDragging || windowDragging);
   useLayoutEffect(() => {
     if (menu && actionsDisabled) close();
   });
@@ -698,12 +718,20 @@ export function CodingComposer({
         <InlineFeedback message={mentionError} dismiss={() => setMentionError(null)} />
       )}
       <div
-        ref={dropRef}
-        className={`unsloth-composer-surface min-w-0 ${dragging ? "ring-2 ring-primary/60" : ""}`}
+        ref={registerDropArea}
+        className="unsloth-composer-surface relative min-w-0"
         data-testid="coding-composer-surface"
         data-decision={decision?.kind}
-        {...dragHandlers}
       >
+        {dragging && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-1 rounded-[inherit] bg-background/90 text-primary backdrop-blur-sm dark:bg-card/90"
+          >
+            <Paperclip className="size-6" />
+            <span className="text-sm font-medium">{t("chatComposer.dropFiles")}</span>
+          </div>
+        )}
         {state && run && decision && (
           <ComposerDecisionHost
             decision={decision}

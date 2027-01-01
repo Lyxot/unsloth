@@ -587,7 +587,7 @@ export function CodingSurface({
           })
         }
       />
-      <ThreadPrimitive.Root className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [container-type:size]">
+      <ThreadPrimitive.Root data-code-drop-area="" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [container-type:size]">
         {isLanding ? (
           <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 pb-2 [scrollbar-gutter:stable_both-edges] @max-[31.5rem]:px-3">
             <div className="flex w-full basis-0 grow-(--welcome-top) flex-col justify-end">

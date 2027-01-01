@@ -246,6 +246,7 @@ function loadComposer(
   runtime: object = { getState: () => ({ text: "" }), setText: () => {} },
   ownsInput = false,
   drop?: object,
+  windowDrop?: (enabled: boolean, accepts: () => boolean, onFiles: (files: File[]) => void) => boolean,
 ) {
   return loadWithStubs<typeof Composer>(
     new URL("../src/features/coding/coding-composer.tsx", import.meta.url),
@@ -271,7 +272,9 @@ function loadComposer(
       },
       "react-dom": { flushSync: (run: () => void) => run() },
       "lucide-react": {},
+      "@/i18n": { useT: () => () => "Drop files here" },
       react: {
+        useCallback: (fn: unknown) => fn,
         useLayoutEffect: (effect: () => void) => effect(),
         useEffect: (effect: () => void) => effect(),
         useRef: (current: unknown) => ({ current }),
@@ -300,6 +303,7 @@ function loadComposer(
       "@/hooks/use-composer-pill-fit": { useComposerPillFit: () => ({}) },
       "@/hooks/use-composer-rows": { composerMinHeight: () => 40, useComposerMaxRows: () => 10 },
       "@/hooks/use-ui-space-scale": { useUiSpaceScale: () => 1 },
+      "@/hooks/use-window-file-drop": { useWindowFileDrop: windowDrop ?? (() => false) },
       "@/lib/composer-scroll-fade": { markComposerScrollEdges: () => {} },
       ...followUpControls,
       "./composer-decisions": { ComposerDecisionHost: () => null, decisionOwnsInput: () => ownsInput },
@@ -583,8 +587,41 @@ const landingProps = (draft: CodingInputDraft) => ({
   onStart: () => {},
 });
 
+test("Code attaches a window drop once to its visible draft and previews the drop", async () => {
+  const draft = createInputDraft();
+  const files = [new File(["readme"], "first.md"), new File(["code"], "second.ts")];
+  let delivered = 0;
+  let visible = true;
+  const inputRef = {
+    current: Object.assign(new EventTarget(), {
+      isConnected: true,
+      closest: () => visible ? null : {},
+    }) as unknown as HTMLTextAreaElement,
+  };
+  const composer = loadComposer(undefined, false, undefined, (enabled, accepts, onFiles) => {
+    if (enabled && accepts()) {
+      delivered++;
+      onFiles(files);
+      return true;
+    }
+    return false;
+  });
+  const render = (props: { starting?: boolean } = {}) =>
+    composer.CodingComposer({ ...landingProps(draft), inputRef, ...props });
+  const cue = (tree: unknown) => find(tree, (item) => item.props.children === "Drop files here");
+  assert.ok(cue(render()), "an eligible Code composer shows the drop cue");
+  visible = false;
+  assert.equal(cue(render()), null, "a modal-covered composer does not accept files");
+  visible = true;
+  assert.equal(cue(render({ starting: true })), null, "a pending send does not accept files");
+  assert.equal(delivered, 1);
+  await until(() => draft.getSnapshot().reading.length === 0);
+  assert.deepEqual(draft.getSnapshot().documents.map((document) => document.text), ["readme", "code"]);
+});
+
 test("native drops block Send before registration and finish once on the starting draft", async () => {
   let drop!: (paths: string[]) => void;
+  let target: unknown;
   let release!: () => void;
   const wait = new Promise<void>((resolve) => { release = resolve; });
   const native = loadWithStubs<object>(new URL("../src/features/native-intents/use-native-file-drop.ts", import.meta.url), {
@@ -592,7 +629,10 @@ test("native drops block Send before registration and finish once on the startin
     react: { useState: () => [], useRef: (current: unknown) => ({ current }), useCallback: (fn: unknown) => fn },
     "./api": { registerNativeAttachmentPath: async (name: string) => { await wait; return name; } },
     "./native-attachment-file": { nativeAttachmentIntentToFile: (name: string) => new File([name], name) },
-    "./use-native-drop-target": { useNativeDropTarget: (opts: { onDrop: typeof drop }) => { drop = opts.onDrop; } },
+    "./use-native-drop-target": { useNativeDropTarget: (opts: { onDrop: typeof drop }) => {
+      drop = opts.onDrop;
+      return (node: unknown) => { target = node; };
+    } },
   });
   const session = createCodingSession(sessionApi(async (cwd) => ({ id: "created", cwd })));
   await session.openConversation("saved");
@@ -601,7 +641,14 @@ test("native drops block Send before registration and finish once on the startin
   const h = await harness();
   const render = () => composer.CodingComposer({ conversationId: "saved", run: h.run, state: h.run.getSnapshot(),
     draft, canEdit: true, sendBlocked: null, inputRef: { current: null } });
-  const input = find(render(), (el) => el.props["aria-label"] === "Code prompt");
+  const tree = render();
+  const area = {};
+  const compose = find(tree, (el) => el.props["data-testid"] === "coding-composer-surface");
+  (compose?.props.ref as (node: unknown) => void)({
+    closest: (selector: string) => selector === "[data-code-drop-area]" ? area : null,
+  });
+  assert.equal(target, area, "the native drop listener covers the conversation");
+  const input = find(tree, (el) => el.props["aria-label"] === "Code prompt");
   drop(["first.txt", "second.md"]);
   let prevented = false;
   (input?.props.onKeyDown as (event: unknown) => void)({
