@@ -108,7 +108,8 @@ function toastReadFailures(count: number, reason: unknown): void {
 
 export interface NativeFileDropOptions {
   onFiles: (files: File[]) => void | Promise<void>;
-  /** The native reader only serves media inline; documents need registered paths. */
+  /** Take ownership at drop time, before native paths resolve to files. */
+  onPendingFiles?: (drop: { names: string[]; files: Promise<File[]> }) => void;
   onNativeIntents?: (intents: NativeIntent[]) => void | Promise<void>;
   accept?: string;
   disabled?: boolean;
@@ -172,12 +173,19 @@ export function useNativeFileDrop(
         return;
       }
       const takeIntents = current.onNativeIntents;
-      const { ready, failed, reason } = await registerDroppedPaths(
-        current.multiple === false ? supported.slice(0, 1) : supported,
+      const selected = current.multiple === false ? supported.slice(0, 1) : supported;
+      const registration = registerDroppedPaths(
+        selected,
         current.register ?? registerNativeAttachmentPath,
         Boolean(takeIntents),
       );
-      if (ready.length > 0) {
+      const takePending = !takeIntents && current.onPendingFiles;
+      if (takePending) takePending({
+        names: selected.map(nativeFileName),
+        files: registration.then(({ ready }) => ready as File[]),
+      });
+      const { ready, failed, reason } = await registration;
+      if (!takePending && ready.length > 0) {
         if (takeIntents) {
           void takeIntents(ready as NativeIntent[]);
         } else {

@@ -24,10 +24,14 @@ import {
   pendingSubmissionStorageKey,
 } from "../src/features/coding/pending-submission.ts";
 import { START_COMMANDS, offeredCommands } from "../src/features/coding/command-types.ts";
-import { codingRunAdapter } from "../src/features/coding/run-runtime.ts";
+import { codingRunAdapter, submitCodingDraft } from "../src/features/coding/run-runtime.ts";
 import { createCodingRun } from "../src/features/coding/run-session.ts";
 import type { RunApi } from "../src/features/coding/run-types.ts";
 import { memorySubmissionStorage } from "./coding-storage-fixture.ts";
+import { registerStoreStubResolver } from "./helpers/kit.ts";
+import { setAuthFetchHandler } from "./helpers/store-stubs/auth.ts";
+
+registerStoreStubResolver();
 
 const review: CodingSkill = {
   name: "review",
@@ -250,6 +254,126 @@ test("keyboard stepping wraps and skips disabled identities; no selectable optio
   ).flatMap((g) => g.options);
   assert.equal(stepMention(onlyDisabled, null, 1), null);
   assert.equal(stepMention([], null, 1), null);
+});
+
+test("menu insertion separates a mention from preceding text and shifts following identities", () => {
+  const draft = createInputDraft();
+  draft.syncText("é now ");
+  draft.selectMention({ kind: "skill", skill: lint }, 6, 6);
+  const next = draft.selectMention({ kind: "subagent", subagent: explorer }, 1, 1);
+  assert.equal(next.text, "é @explorer now @lint ");
+  assert.equal(next.cursor, 12);
+  const extras = draft.input(next.text);
+  assert.deepEqual(extras.subagent_mentions, [{ name: "explorer", start: 3, end: 12 }]);
+  assert.deepEqual(extras.skill_mentions, [{ name: "lint", start: 17, end: 22 }]);
+});
+
+test("text files append in order to the current prompt without shifting mentions", async () => {
+  const draft = createInputDraft();
+  draft.syncText("é ");
+  draft.selectMention({ kind: "skill", skill: lint }, 2, 2);
+  const pending = draft.attach([
+    new File(["line\r\n```\n@lint"], "note.md"),
+    new File(["echo done\n"], "run\nme.sh"),
+  ]);
+  assert.equal(draft.getSnapshot().reading.length, 1);
+  draft.syncText(draft.getSnapshot().text + "review");
+  await pending;
+  const { text, reading } = draft.getSnapshot();
+  assert.equal(text, "é @lint review");
+  assert.equal(reading.length, 0);
+  const h = await harness();
+  await submitCodingDraft(h.run, text, draft);
+  assert.partialDeepStrictEqual(h.calls, [{
+    text: "é @lint review\n\nFile: note.md\n````\nline\n```\n@lint\n````\n\nFile: run_me.sh\n```\necho done\n```",
+    skill_mentions: [{ name: "lint", start: 3, end: 8 }],
+  }]);
+  assert.deepEqual(draft.getSnapshot().documents, []);
+  h.run.detach();
+});
+
+test("text files reject a whole selection if a later file is unreadable or too large", async () => {
+  const draft = createInputDraft();
+  draft.syncText("keep me");
+  for (const invalid of ["a\0b", new Uint8Array([255]), " ", "🦥".repeat(16378)]) {
+    await draft.attach([new File(["a"], "ok.txt"), new File([invalid], "bad.txt")]);
+    const { text, reading, attachmentErrors } = draft.getSnapshot();
+    assert.equal(text, "keep me");
+    assert.deepEqual(draft.getSnapshot().documents, []);
+    assert.equal(reading.length, 0);
+    assert.equal(attachmentErrors.length, 1);
+  }
+  await draft.attach([new File(["ok"], "README")]);
+  assert.equal(draft.getSnapshot().attachmentErrors.length, 0);
+  assert.equal(draft.getSnapshot().documents[0].filename, "README");
+});
+
+test("text files stop reading into a cleared or restored draft", async () => {
+  const draft = createInputDraft();
+  const file = new File(["hi"], "test.md");
+  let reads = 0;
+  file.arrayBuffer = () => {
+    reads++;
+    return file.slice().arrayBuffer();
+  };
+  for (const replace of ["clear", "restore"]) {
+    const pending = draft.attach([file]);
+    if (replace === "clear") draft.clear();
+    else draft.restore({ text: "restored" });
+    assert.equal(draft.getSnapshot().reading.length, 0);
+    await pending;
+    assert.deepEqual(draft.getSnapshot().documents, []);
+    assert.equal(reads, 0);
+    assert.equal(draft.getSnapshot().text, replace === "clear" ? "" : "restored");
+  }
+  draft.syncText(" /help");
+  await draft.attach([file]);
+  assert.match(draft.getSnapshot().attachmentErrors[0], /slash command/);
+  await draft.attach(Array(17).fill(file));
+  assert.match(draft.getSnapshot().attachmentErrors[0], /16 files/);
+});
+
+test("mixed files preserve selection order, edits and individual removal", async () => {
+  const draft = createInputDraft();
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => { release = resolve; });
+  const pending = draft.attach([
+    new File(["a"], "one.png"), new File(["alpha"], "one.md"),
+    new File(["b"], "two.png"), new File(["beta"], "two.ts", { type: "video/mp2t" }),
+  ], {
+    readImage: async (file) => {
+      if (file.name === "one.png") await first;
+      else release();
+      return { id: file.name, filename: file.name, mime_type: file.type, bytes: file.size, data: btoa(file.name) };
+    },
+  });
+  assert.deepEqual(await pending, []);
+  const { documents, images } = draft.getSnapshot();
+  assert.deepEqual(images.map((image) => image.filename), ["one.png", "two.png"]);
+  assert.deepEqual(documents.map((file) => file.text), ["alpha", "beta"]);
+  draft.editDocument(documents[1].id, "changed");
+  assert.deepEqual(draft.getSnapshot().documents.map((file) => file.text), ["alpha", "changed"]);
+  draft.removeAttachment(documents[0].id);
+  assert.deepEqual(draft.getSnapshot().documents.map((file) => file.filename), ["two.ts"]);
+  assert.equal(draft.input("compare").images?.length, 2);
+});
+
+test("extracted documents use Chat's reader and stay ordered across overlapping selections", async (t) => {
+  const draft = createInputDraft();
+  let finish!: (result: Response) => void;
+  const first = new Promise<Response>((resolve) => { finish = resolve; });
+  t.after(() => setAuthFetchHandler(null));
+  setAuthFetchHandler((url, init) => {
+    assert.equal(url, "/api/rag/extract-text");
+    const file = (init?.body as FormData).get("file") as File;
+    return file.name === "one.docx" ? first : Response.json({ text: file.name });
+  });
+  const pending = draft.attach([new File(["abc"], "one.docx")]);
+  await draft.attach([new File(["rtf"], "two.rtf")]);
+  assert.deepEqual(draft.getSnapshot().documents.map((item) => item.text), ["two.rtf"]);
+  finish(Response.json({ text: "first" }));
+  await pending;
+  assert.deepEqual(draft.getSnapshot().documents.map((item) => item.text), ["first", "two.rtf"]);
 });
 
 test("selected subagents and skills keep exact native identity and UTF-8 ranges", () => {

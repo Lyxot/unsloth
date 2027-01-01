@@ -135,7 +135,7 @@ def run_goal_scenarios(
         expect_ready(page)
         type_command(page, "/goal").press("Enter")
         expect(draft).to_be_focused(timeout = 60000)
-        expect(page.get_by_role("button", name = "Attach images", exact = True)).to_have_count(0)
+        expect(page.get_by_role("button", name = "Add context", exact = True)).to_have_count(0)
         draft.fill(objective)
         page.get_by_role("textbox", name = "Done when").fill("\n".join(done_when))
         limit = page.get_by_role("button", name = re.compile("^Turn limit: "))

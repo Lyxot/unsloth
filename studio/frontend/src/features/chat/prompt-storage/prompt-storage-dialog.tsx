@@ -2116,6 +2116,7 @@ function UnsavedDeleteConfirm({
 }
 
 function PromptDetail({
+  showPins,
   entry,
   draft,
   onDraftChange,
@@ -2127,6 +2128,7 @@ function PromptDetail({
   pending,
   runMutation,
 }: {
+  showPins: boolean;
   entry: PromptEntry;
   draft: PromptDraft | undefined;
   onDraftChange: (draft: PromptDraft | undefined) => void;
@@ -2239,7 +2241,7 @@ function PromptDetail({
         )}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border/50 pt-3">
-        <button
+        {showPins && <button
           type="button"
           onClick={() => togglePinnedPrompt(entry.id)}
           className={cn(
@@ -2251,7 +2253,7 @@ function PromptDetail({
           title={isPinned ? "Unpin from + menu" : "Pin to + menu"}
         >
           <HugeiconsIcon icon={BookmarkIcon} className={cn("size-4", isPinned && "fill-primary")} />
-        </button>
+        </button>}
         <button
           type="button"
           onClick={() => onExport(exportValue)}
@@ -2413,6 +2415,7 @@ function NewPromptForm({
 }
 
 function PromptListDetail({
+  showPins,
   entry,
   draft,
   onDraftChange,
@@ -2424,6 +2427,7 @@ function PromptListDetail({
   pending,
   runMutation,
 }: {
+  showPins: boolean;
   entry: PromptListEntry;
   draft: ListDraft | undefined;
   onDraftChange: (draft: ListDraft | undefined) => void;
@@ -2578,7 +2582,7 @@ function PromptListDetail({
         )}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border/50 pt-3">
-        <button
+        {showPins && <button
           type="button"
           onClick={() => togglePinnedList(entry.id)}
           className={cn(
@@ -2590,7 +2594,7 @@ function PromptListDetail({
           title={isPinned ? "Unpin from + menu" : "Pin to + menu"}
         >
           <HugeiconsIcon icon={BookmarkIcon} className={cn("size-4", isPinned && "fill-primary")} />
-        </button>
+        </button>}
         <button
           type="button"
           onClick={() => onExport(exportValue)}
@@ -2754,6 +2758,8 @@ const KIND_LABEL: Record<PromptKind, string> = {
 };
 
 export function PromptStorageDialog({
+  showPins = true,
+  onCloseAutoFocus,
   open,
   onOpenChange,
   onUse,
@@ -2764,6 +2770,8 @@ export function PromptStorageDialog({
   onOpenChange: (open: boolean) => void;
   onUse: (text: string) => void;
   onRunList?: (items: string[]) => void;
+  showPins?: boolean;
+  onCloseAutoFocus?: (event: Event) => void;
   kind?: PromptKind | null;
 }): ReactElement {
   const [activeTab, setActiveTab] = useState<Tab>("prompts");
@@ -3080,7 +3088,7 @@ export function PromptStorageDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent showCloseButton={false} className="sm:max-w-[min(1100px,88vw)] max-h-[94dvh] flex flex-col gap-0 p-0 overflow-hidden">
+        <DialogContent onCloseAutoFocus={onCloseAutoFocus} showCloseButton={false} className="sm:max-w-[min(1100px,88vw)] max-h-[94dvh] flex flex-col gap-0 p-0 overflow-hidden">
           <DialogHeader className="px-6 pt-5 pb-4 shrink-0 border-b border-border/50">
             <div className="flex items-center gap-3">
               <div className="flex-1 min-w-0">
@@ -3212,7 +3220,7 @@ export function PromptStorageDialog({
                   <RailRows
                     entries={filteredPrompts}
                     drafts={promptDrafts}
-                    pinnedIds={pinnedPromptIds}
+                    pinnedIds={showPins ? pinnedPromptIds : []}
                     selectedId={selectedPromptId}
                     composing={showNewPrompt}
                     onSelect={selectPrompt}
@@ -3223,7 +3231,7 @@ export function PromptStorageDialog({
                   <RailRows
                     entries={filteredLists}
                     drafts={listDrafts}
-                    pinnedIds={pinnedListIds}
+                    pinnedIds={showPins ? pinnedListIds : []}
                     selectedId={selectedListId}
                     composing={showNewList}
                     onSelect={selectList}
@@ -3266,6 +3274,7 @@ export function PromptStorageDialog({
                   />
                 ) : selectedPrompt ? (
                   <PromptDetail
+                    showPins={showPins}
                     key={selectedPrompt.id}
                     entry={selectedPrompt}
                     draft={promptDrafts.get(selectedPrompt.id)}
@@ -3307,6 +3316,7 @@ export function PromptStorageDialog({
                   />
                 ) : selectedList ? (
                   <PromptListDetail
+                    showPins={showPins}
                     key={selectedList.id}
                     entry={selectedList}
                     draft={listDrafts.get(selectedList.id)}

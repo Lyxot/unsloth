@@ -6,7 +6,7 @@ import type {
   ThreadMessageLike,
 } from "@assistant-ui/react";
 import { LOCAL_COMMANDS, parseCodingCommand } from "./command-types.ts";
-import type { CodingInputDraft, FollowUpDelivery } from "./input.ts";
+import { type CodingInputDraft, type FollowUpDelivery, promptWithFiles } from "./input.ts";
 import {
   type CodingRun,
   type CodingRunState,
@@ -20,14 +20,17 @@ import {
 } from "./transcript-model.ts";
 
 /** Consume only the submitted draft before yielding. Slash commands leave
- * images attached for the next prompt, including when sent from the busy toolbar. */
+ * files attached for the next prompt, including when sent from the busy toolbar. */
 export async function submitCodingDraft(
   run: CodingRun, text: string, draft?: CodingInputDraft, delivery?: FollowUpDelivery,
 ) {
   const command = parseCodingCommand(text);
   const extras = command ? undefined : draft?.input(text);
   if (command) draft?.syncText("");
-  else draft?.clear();
+  else if (draft) {
+    text = promptWithFiles(text, draft.getSnapshot().documents);
+    draft.clear();
+  }
   try {
     if (command && LOCAL_COMMANDS.some((local) => local.name === command.name)) {
       if (!run.getSnapshot().commands && !(await run.discoverCommands())) {

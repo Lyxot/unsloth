@@ -3740,7 +3740,7 @@ html[data-chat-font] .aui-root {
 		}
 
 		/* Selectors are long so they outrank the compact pill rules. */
-		.unsloth-composer-left > .unsloth-composer-plus,
+		.unsloth-composer-left .unsloth-composer-plus,
 		.unsloth-composer-line .aui-composer-action-wrapper > button,
 		.unsloth-composer-line .aui-composer-run-controls > button {
 			width: calc(1.75rem * var(--ui-space-scale, 1));

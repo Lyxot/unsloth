@@ -1172,8 +1172,9 @@ export async function extractOfficeAttachmentText(
 }
 
 // The server reads by extension; a Word file may arrive with only its type.
-export async function extractDocxAttachmentText(file: File): Promise<string> {
+export async function extractDocxAttachmentText(file: File, signal?: AbortSignal): Promise<string> {
   const { extractServerDocumentText } = await import("./server-document");
+  signal?.throwIfAborted();
   const named = DOCX_ATTACHMENT_RE.test(file.name) ? file : new File([file], `${file.name}.docx`, { type: file.type });
   return extractServerDocumentText(file, named).catch((cause: Error) => {
     // Picture-only files this small still attach: the python tool opens them.

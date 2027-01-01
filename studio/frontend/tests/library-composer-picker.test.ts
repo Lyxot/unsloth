@@ -26,9 +26,14 @@ function deferred<T>() {
 function pickerHarness({
   read = async () => file(),
   add = async () => {},
+  destination,
 }: {
-  read?: () => Promise<File>;
+  read?: (item: { name: string }, limit: number) => Promise<File>;
   add?: (file: File) => Promise<void>;
+  destination?: {
+    maxBytes: (item: { name: string }) => number | undefined;
+    add: (file: File) => Promise<void>;
+  };
 } = {}) {
   type Instance = { slots: Slot[]; target: string | null; closes: number; onClose: () => void };
   let current: Instance;
@@ -70,7 +75,7 @@ function pickerHarness({
   const aui = { composer: () => ({ getState: () => ({ isEditing: true }), addAttachment: add }) };
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => "list", setItem: () => {} };
   const { LibraryAttachmentPicker } = loadWithStubs<{
-    LibraryAttachmentPicker: (props: { onClose: () => void }) => StubElement;
+    LibraryAttachmentPicker: (props: { onClose: () => void; destination?: typeof destination }) => StubElement;
   }>(new URL("../src/components/assistant-ui/library-attachment-picker.tsx", import.meta.url), {
     react,
     "react/jsx-runtime": stubJsxRuntime(),
@@ -118,7 +123,7 @@ function pickerHarness({
       current = instance;
       cursor = 0;
       effects = [];
-      const tree = LibraryAttachmentPicker({ onClose: instance.onClose });
+      const tree = LibraryAttachmentPicker({ onClose: instance.onClose, destination });
       for (const run of effects) run();
       return tree;
     },
@@ -153,6 +158,28 @@ function selectedRow(tree: StubElement): StubElement {
   assert.ok(row, "the loaded Library file must be selectable");
   return row;
 }
+
+test("a Code destination receives Library text files under its own read limit", async () => {
+  for (const limit of [8, 16]) {
+    const reads: number[] = [];
+    const added: string[] = [];
+    const host = pickerHarness({
+      read: async (_, bytes) => { reads.push(bytes); return file(); },
+      destination: {
+        maxBytes: (item) => item.name === "report.txt" ? limit : undefined,
+        add: async (file) => { added.push(await file.text()); },
+      },
+    });
+    const instance = host.mount();
+    host.render(instance);
+    await turn();
+    pickAndAdd(host, instance);
+    await turn();
+    assert.deepEqual(reads, limit === 8 ? [] : [limit]);
+    assert.deepEqual(added, limit === 8 ? [] : ["saved report"]);
+    assert.equal(instance.closes, limit === 8 ? 0 : 1);
+  }
+});
 
 test("leaving Chat while the picker reads a file cancels attachment and closes the old picker", async () => {
   const read = deferred<File>();

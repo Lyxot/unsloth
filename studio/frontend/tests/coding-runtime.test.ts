@@ -355,16 +355,19 @@ test("installed composer.send retains a recoverable unsent draft when submission
     react: { useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot() },
     "react/jsx-runtime": stubJsxRuntime(),
   });
-  const recovery = CodingUnsentDraft({
+  const recover = (canEdit: boolean) => CodingUnsentDraft({
     input: run.getSnapshot().rejectedSubmission!,
-    draft: { getSnapshot: () => ({ text: "", images: [], reading: [] }) },
-    canEdit: false,
+    draft: { getSnapshot: () => ({ text: "", images: [], documents: [{ filename: "current.md" }], reading: [] }) },
+    canEdit,
     onRestore() {},
   });
+  const recovery = recover(false);
   const textarea = (recovery.props.children as StubElement[]).find(
     (child) => child.type === "textarea",
   );
   assert.ok(textarea, "the recovered draft has a visible selectable field");
+  const restore = (recover(true).props.children as StubElement[]).find((child) => child.type === "button");
+  assert.equal(restore?.props.disabled, true, "restore cannot overwrite attached files");
   assert.equal(textarea.props.value, draft);
   assert.equal(textarea.props.readOnly, true);
   assert.notEqual(

@@ -101,7 +101,12 @@ def input_scenarios(page, context, base, provider, project, report, scenario, sn
     )
 
     files = page.get_by_label("Image files", exact = True)
-    files.set_input_files({"name": "bad.svg", "mimeType": "image/svg+xml", "buffer": b"<svg/>"})
+    actions = page.get_by_role("button", name = "Add context", exact = True)
+    actions.click()
+    with page.expect_file_chooser() as picker:
+        page.get_by_role("menuitem", name = "Attach images").click()
+    picker.value.set_files({"name": "bad.svg", "mimeType": "image/svg+xml", "buffer": b"<svg/>"})
+    expect(prompt).to_be_focused()
     expect(
         page.get_by_role("alert").filter(has_text = "PNG, JPEG, WebP or GIF images only")
     ).to_be_visible()
@@ -141,6 +146,23 @@ def input_scenarios(page, context, base, provider, project, report, scenario, sn
     mention_list = page.get_by_test_id("coding-mention-list")
     option = mention_list.locator(f'[data-mention-kind="skill"][data-mention-name="{SKILL_NAME}"]')
     selected_mentions = page.get_by_test_id("coding-inline-mentions")
+    mention_action = page.get_by_role("menuitem", name = "Mention files, skills or agents")
+    search = page.locator("#coding-mention-options-search")
+    actions.click()
+    mention_action.click()
+    expect(search).to_be_focused()
+    search.press("Escape")
+    expect(prompt).to_be_focused()
+    prompt.fill("@project")
+    expect(option).to_be_visible()
+    prompt.press("Escape")
+    actions.click()
+    mention_action.click()
+    search.fill(SKILL_NAME)
+    option.click()
+    expect(prompt).to_have_value(f"@project @{SKILL_NAME} ")
+    expect(selected_mentions).to_contain_text(SKILL_NAME)
+    prompt.fill("")
     # Repeated literal text must not inherit a deleted selected occurrence.
     prompt.fill("@project")
     expect(option).to_be_visible()
@@ -179,9 +201,9 @@ def input_scenarios(page, context, base, provider, project, report, scenario, sn
     snapshot(page, "inputs-desktop-ready")
     page.set_viewport_size({"width": 390, "height": 844})
     expect(inspect).to_be_visible()
-    expect(page.get_by_role("button", name = "Attach images", exact = True)).to_be_visible()
+    expect(actions).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    # There is no mention button: a typed "@" opens the listbox while focus stays
+    # A typed "@" opens the listbox while focus stays
     # in the prompt. Escape dismisses it; the probe text is then erased again.
     prompt.press("End")
     prompt.type(" @")

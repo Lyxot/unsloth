@@ -432,6 +432,8 @@ const PastedTextAttachmentUI: FC<{
   );
 };
 
+export const CARD_REMOVE = "aui-attachment-card-remove absolute top-1.5 right-1.5 size-5 rounded-full bg-white p-0 opacity-0 shadow-sm ring-1 ring-black/15 transition-opacity hover:bg-white! dark:bg-black dark:ring-white/20 dark:hover:bg-black! focus-visible:opacity-100 group-hover/attachment-card:opacity-100 group-focus-within/attachment-card:opacity-100 [@media(pointer:coarse)]:opacity-100 [&_svg]:text-black dark:[&_svg]:text-white";
+
 const AttachmentCardRemove: FC = () => {
   const t = useT();
   return (
@@ -440,7 +442,7 @@ const AttachmentCardRemove: FC = () => {
         variant="ghost"
         size="icon"
         aria-label={t("chatComposer.removeAttachment")}
-        className="aui-attachment-card-remove absolute top-1.5 right-1.5 size-5 rounded-full bg-white p-0 opacity-0 shadow-sm ring-1 ring-black/15 transition-opacity hover:bg-white! dark:bg-black dark:ring-white/20 dark:hover:bg-black! focus-visible:opacity-100 group-hover/attachment-card:opacity-100 group-focus-within/attachment-card:opacity-100 [@media(pointer:coarse)]:opacity-100 [&_svg]:text-black dark:[&_svg]:text-white"
+        className={CARD_REMOVE}
       >
         <HugeiconsIcon icon={Cancel01Icon} className="aui-attachment-remove-icon size-3 stroke-[2.5px]" />
       </Button>
@@ -783,6 +785,20 @@ export const ComposerAttachments: FC<{
   const count = useAuiState(({ composer }) => composer.attachments.length);
   const inChat = useAuiState(({ thread }) => !thread.isEmpty);
   const maxRows = oneRowInChat && inChat ? 1 : COMPOSER_ATTACHMENT_MAX_ROWS;
+  return (
+    <AttachmentCardRow count={count} maxRows={maxRows} className={className}>
+      <ComposerAttachmentCardList />
+    </AttachmentCardRow>
+  );
+};
+
+export const AttachmentCardRow: FC<{
+  children: ReactNode;
+  count: number;
+  maxRows: number;
+  className?: string;
+  label?: string;
+}> = ({ children, count, maxRows, className, label }) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const previousCount = useRef(count);
 
@@ -832,13 +848,15 @@ export const ComposerAttachments: FC<{
   return (
     <div
       ref={ref}
+      role={label ? "list" : undefined}
+      aria-label={label}
       data-reload-snapshot-sensitive
       className={cn(
         "aui-composer-attachments aui-composer-attachment-cards mb-[calc(0.5rem*var(--ui-space-scale,1))] flex w-full flex-row flex-wrap gap-2 px-1.5 pt-0.5 pb-1 empty:hidden data-[layout=strip]:flex-nowrap data-[layout=strip]:overflow-x-auto data-[layout=strip]:overscroll-x-contain",
         className,
       )}
     >
-      <ComposerAttachmentCardList />
+      {children}
     </div>
   );
 };

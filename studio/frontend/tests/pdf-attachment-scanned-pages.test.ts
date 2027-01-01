@@ -90,6 +90,19 @@ test("a scanned page that cannot be read is named in a warning", async () => {
   assert.deepEqual(recordedToasts, [{ kind: "warning", message: warning, description: undefined }]);
 });
 
+test("Code keeps selectable text and flags scans without invoking a model during attachment", async () => {
+  const { createInputDraft } = await import("../src/features/coding/input.ts");
+  const draft = createInputDraft();
+  const requests = serve({ text: "unexpected OCR" });
+  assert.deepEqual(await draft.attach([contract()]), []);
+  assert.match(draft.getSnapshot().documents[0].text, /Contract terms[\s\S]*Scanned pages omitted/);
+  const scan = new File([pdf([scannedPage(5)], [IMAGE])], "scan.pdf");
+  const errors = await draft.attach([scan]);
+  assert.match(errors[0], /attach a text version or add the scanned pages as images/);
+  assert.equal(draft.getSnapshot().documents.length, 1);
+  assert.deepEqual(requests, []);
+});
+
 test("the model is told which scanned pages are missing from the text", async () => {
   serve({ text: "Terms", truncated: false, warning: "Page 2 was not read.", unread_pages: [2] });
   assert.equal(await extractPdfAttachmentText(contract()), "Terms\n\n[Scanned pages that could not be read, so their text is missing here: 2.]");
